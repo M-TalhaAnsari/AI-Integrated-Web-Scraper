@@ -1,497 +1,237 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
+import ReactMarkdown from 'react-markdown';
 
-const API_BASE = 'http://localhost:5000/api';
+const API = 'http://localhost:5000/api';
+const WELCOME = {
+  sender: 'ai',
+  text: 'Hello! Enter a website URL above and click **Scrape**. Then ask me anything about it, or any general question.',
+};
 
 export default function App() {
-  // Resizable Split Pane State (Left side wider by default at 62%)
-  const [leftWidth, setLeftWidth] = useState(62);
-  const [isDragging, setIsDragging] = useState(false);
-  const containerRef = useRef(null);
-
-  // Scraping State
+  // ---------- State ----------
   const [url, setUrl] = useState('https://en.wikipedia.org/wiki/Web_scraping');
-  const [isScraping, setIsScraping] = useState(false);
-  const [scrapeError, setScrapeError] = useState('');
-  const [scrapedData, setScrapedData] = useState(null);
-  const [activeSources, setActiveSources] = useState([]);
-  const [loadingLinkUrl, setLoadingLinkUrl] = useState(null);
+  const [page, setPage] = useState(null);       // data of the scraped page
+  const [sources, setSources] = useState([]);   // all pages the chatbot knows
+  const [scraping, setScraping] = useState(false);
+  const [loadingLink, setLoadingLink] = useState(null);
+  const [error, setError] = useState('');
 
-  // Chat State
-  const [messages, setMessages] = useState([
-    {
-      sender: 'ai',
-      text: 'Hello! I am your AI Web Assistant. Enter any website URL above to scrape it, or scrape multiple links to build a combined knowledge base for our conversation.',
-      sourcesUsed: false,
-      modelUsed: null
-    }
-  ]);
-  const [inputMessage, setInputMessage] = useState('');
-  const [isSending, setIsSending] = useState(false);
-  const chatEndRef = useRef(null);
+  const [messages, setMessages] = useState([WELCOME]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const chatEnd = useRef(null);
 
-  // Auto-scroll chat to bottom
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isSending]);
-
-  // Resizer drag handler
-  const handleMouseDown = (e) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleMouseMove = useCallback(
-    (e) => {
-      if (!isDragging || !containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const newWidth = ((e.clientX - rect.left) / rect.width) * 100;
-      // Clamp between 35% and 75%
-      if (newWidth >= 35 && newWidth <= 75) {
-        setLeftWidth(newWidth);
-      }
-    },
-    [isDragging]
-  );
-
-  const handleMouseUp = useCallback(() => {
-    setIsDragging(false);
-  }, []);
+  const [chatWidth, setChatWidth] = useState(40); // chat panel width in %
+  const [dragging, setDragging] = useState(false);
+  const workspace = useRef(null);
 
   useEffect(() => {
-    if (isDragging) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    } else {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    }
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [isDragging, handleMouseMove, handleMouseUp]);
+    chatEnd.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, sending]);
 
-  // Scraping logic (supports replace or append mode)
-  const performScrape = async (targetUrl, mode = 'replace') => {
-    if (!targetUrl || !targetUrl.trim()) return;
-
-    if (mode === 'replace') {
-      setIsScraping(true);
-    } else {
-      setLoadingLinkUrl(targetUrl);
-    }
-    setScrapeError('');
-
+  // ---------- Scraping ----------
+  // mode "replace" = new website, mode "append" = add a link to the chatbot's knowledge
+  const scrape = async (targetUrl, mode) => {
+    mode === 'replace' ? setScraping(true) : setLoadingLink(targetUrl);
+    setError('');
     try {
-      const response = await axios.post(`${API_BASE}/scrape`, {
-        url: targetUrl,
-        mode
-      });
-      const data = response.data.data;
-
-      setScrapedData(data);
-      if (data.activeSources) {
-        setActiveSources(data.activeSources);
-      }
-
-      // Add notification in chat
-      if (mode === 'append') {
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: `➕ **Added to Knowledge Base:** "${data.title}"\nNow holding ${data.totalIndexedChunks} total text chunks across ${data.activeSources?.length || 1} sources. You can ask questions covering all of them!`,
-            sourcesUsed: true
-          }
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: `✅ **Indexed Website:** "${data.title}"\nReady! Ask me anything about this page or any general inquiry.`,
-            sourcesUsed: true
-          }
-        ]);
-      }
+      const res = await axios.post(`${API}/scrape`, { url: targetUrl, mode });
+      if (mode === 'replace') setPage(res.data.data);
+      setSources(res.data.sources);
+      const note = mode === 'replace' ? 'Scraped' : 'Added';
+      setMessages((m) => [...m, { sender: 'ai', text: `✅ **${note}:** ${res.data.data.title}\n\n${targetUrl}` }]);
     } catch (err) {
-      const errorMsg =
-        err.response?.data?.error || err.message || 'Failed to scrape website';
-      setScrapeError(errorMsg);
+      setError(err.response?.data?.error || err.message);
     } finally {
-      setIsScraping(false);
-      setLoadingLinkUrl(null);
+      setScraping(false);
+      setLoadingLink(null);
     }
   };
 
-  const handleFormSubmit = (e) => {
-    e.preventDefault();
-    performScrape(url, 'replace');
-  };
-
-  // Chat message send handler
-  const handleSendMessage = async (customText = null) => {
-    const textToSend = customText || inputMessage;
-    if (!textToSend.trim() || isSending) return;
-
-    setMessages((prev) => [...prev, { sender: 'user', text: textToSend }]);
-    setInputMessage('');
-    setIsSending(true);
-
+  // ---------- Chat ----------
+  const send = async (text) => {
+    if (!text.trim() || sending) return;
+    setMessages((m) => [...m, { sender: 'user', text }]);
+    setInput('');
+    setSending(true);
     try {
-      const response = await axios.post(`${API_BASE}/chat`, {
-        message: textToSend
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ai',
-          text: response.data.reply,
-          sourcesUsed: response.data.sourcesUsed,
-          modelUsed: response.data.modelUsed
-        }
-      ]);
+      const res = await axios.post(`${API}/chat`, { message: text });
+      setMessages((m) => [...m, { sender: 'ai', text: res.data.reply, usedSources: res.data.usedSources }]);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ai',
-          text:
-            '❌ ' +
-            (err.response?.data?.error ||
-              err.message ||
-              'Could not connect to AI service.'),
-          sourcesUsed: false
-        }
-      ]);
+      setMessages((m) => [...m, { sender: 'ai', text: '❌ ' + (err.response?.data?.error || err.message) }]);
     } finally {
-      setIsSending(false);
+      setSending(false);
     }
   };
 
-  const clearChat = () => {
-    setMessages([
-      {
-        sender: 'ai',
-        text: 'Chat history cleared. You can start a fresh conversation!',
-        sourcesUsed: false
-      }
-    ]);
+  const resetAll = async () => {
+    await axios.post(`${API}/reset`);
+    setPage(null);
+    setSources([]);
+    setMessages([WELCOME]);
   };
 
-  const clearAllMemory = async () => {
-    try {
-      await axios.post(`${API_BASE}/chat/reset`);
-      setScrapedData(null);
-      setActiveSources([]);
-      clearChat();
-    } catch (err) {
-      console.error(err);
-    }
+  // ---------- Resizable chat panel ----------
+  // The divider "captures" the mouse/finger, so dragging keeps working even outside it
+  const onDrag = (e) => {
+    if (!dragging) return;
+    const box = workspace.current.getBoundingClientRect();
+    const percent = ((box.right - e.clientX) / box.width) * 100;
+    setChatWidth(Math.min(70, Math.max(20, percent)));
   };
+
+  const totalChunks = sources.reduce((sum, s) => sum + s.chunkCount, 0);
+  const stats = page && [
+    ['Paragraphs', page.stats.paragraphCount],
+    ['Headings', page.stats.headingCount],
+    ['Links', page.stats.linkCount],
+    ['Words', page.stats.totalWords],
+    ['RAG chunks', totalChunks],
+  ];
+  const suggestions = ['Summarize this website', 'What are the key topics?', 'Give me 3 interesting facts'];
 
   return (
-    <div className="app-wrapper">
-      {/* Header */}
-      <header className="top-header">
-        <div>
-          <h1>🌐 WebScraper</h1>
-        </div>
-        {activeSources.length > 0 && (
-          <button onClick={clearAllMemory} className="btn-secondary">
-            Reset All
+    <div className="app">
+      {/* ---------- Top bar ---------- */}
+      <header className="topbar">
+        <h1>🌐 WebScraper <span>AI</span></h1>
+        <form
+          className="url-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            scrape(url, 'replace');
+          }}
+        >
+          <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" />
+          <button className="btn primary" disabled={scraping}>
+            {scraping ? 'Scraping…' : 'Scrape'}
+          </button>
+        </form>
+        {sources.length > 0 && (
+          <button className="btn" onClick={resetAll}>
+            Reset
           </button>
         )}
       </header>
+      {error && <div className="error">{error}</div>}
 
-      {/* URL Input Bar */}
-      <section className="url-section">
-        <form onSubmit={handleFormSubmit} className="url-form">
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="Enter any website URL (e.g. https://en.wikipedia.org/wiki/Web_scraping)"
-            required
-            className="url-input"
-          />
-          <button type="submit" disabled={isScraping} className="btn-primary">
-            {isScraping ? 'Scraping & Indexing...' : 'Scrape Website'}
-          </button>
-        </form>
-
-        {scrapeError && <div className="alert-box alert-danger">{scrapeError}</div>}
-      </section>
-
-      {/* Main Adjustable Split View */}
-      <div
-        className="workspace-split"
-        ref={containerRef}
-        style={{ cursor: isDragging ? 'col-resize' : 'default' }}
-      >
-        {/* LEFT PANE: Scraped Data (White Background, Wider by Default) */}
-        <div className="left-pane" style={{ width: `${leftWidth}%` }}>
-          <div className="pane-header">
-            <span>📄 Scraped Content</span>
-            {scrapedData && (
-              <span style={{ fontSize: '0.8rem', color: '#0969da', fontWeight: 600 }}>
-                ● {activeSources.length} Source{activeSources.length > 1 ? 's' : ''} in Memory
-              </span>
-            )}
-          </div>
-
-          {/* Active Sources Pill Bar */}
-          {activeSources.length > 1 && (
-            <div className="sources-bar">
-              <strong>Combined Sources in RAG Memory:</strong>
-              <div className="sources-list">
-                {activeSources.map((s, idx) => (
-                  <span key={idx} className="source-pill" title={s.url}>
-                    🌐 {s.title.slice(0, 32)} ({s.chunkCount} chunks)
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {!scrapedData ? (
-            <div className="empty-placeholder">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="2" y1="12" x2="22" y2="12" />
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-              </svg>
-              <p style={{ marginTop: '12px', fontSize: '0.95rem' }}>No website scraped yet.</p>
-              <p style={{ fontSize: '0.82rem', color: '#6e7781', marginTop: '4px' }}>
-                Enter a URL above and click <strong>"Scrape Website"</strong> to analyze page content.
-              </p>
+      {/* ---------- Workspace: data | divider | chat ---------- */}
+      <main className={`workspace ${dragging ? 'dragging' : ''}`} ref={workspace} style={{ '--chat-width': `${chatWidth}%` }}>
+        {/* LEFT: scraped data */}
+        <section className="panel data-panel">
+          {!page ? (
+            <div className="empty">
+              <div className="empty-icon">🔍</div>
+              <p>No website scraped yet</p>
+              <small>Enter a URL above and click Scrape</small>
             </div>
           ) : (
-            <div className="scraped-scroll-area">
-              {/* Site Title & Description */}
-              <div className="site-meta-box">
-                <h2 className="site-title">{scrapedData.title}</h2>
-                <a
-                  href={scrapedData.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ fontSize: '0.82rem', color: '#0969da', textDecoration: 'none', display: 'block', marginBottom: '6px' }}
-                >
-                  🔗 {scrapedData.url}
-                </a>
-                {scrapedData.metaDescription && (
-                  <p className="site-desc">"{scrapedData.metaDescription}"</p>
-                )}
-              </div>
+            <div className="scroll">
+              <h2>{page.title}</h2>
+              <a href={page.url} target="_blank" rel="noreferrer" className="page-url">
+                {page.url}
+              </a>
+              {page.metaDescription && <p className="meta">{page.metaDescription}</p>}
 
-              {/* Statistics Grid */}
-              <div className="stats-grid">
-                <div className="stat-card">
-                  <div className="stat-number">{scrapedData.stats.paragraphCount}</div>
-                  <div className="stat-title">Paragraphs</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-number">{scrapedData.stats.headingCount}</div>
-                  <div className="stat-title">Headings</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-number">{scrapedData.indexedChunks}</div>
-                  <div className="stat-title">RAG Chunks</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-number">{scrapedData.stats.linkCount}</div>
-                  <div className="stat-title">Links</div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-number">{scrapedData.stats.totalWords}</div>
-                  <div className="stat-title">Words</div>
-                </div>
-              </div>
-
-              {/* Extracted Headings */}
-              <div className="section-title">Page Headings</div>
-              <div className="headings-container">
-                {scrapedData.headings.map((h, i) => (
-                  <div key={i} className="heading-row">
-                    <span className="heading-tag-badge">{h.tag}</span>
-                    <span>{h.text}</span>
+              <div className="stats">
+                {stats.map(([label, value]) => (
+                  <div className="stat" key={label}>
+                    <b>{value}</b>
+                    <span>{label}</span>
                   </div>
                 ))}
               </div>
 
-              {/* Extracted Paragraphs */}
-              <div className="section-title">Extracted Paragraphs</div>
-              <div>
-                {scrapedData.paragraphs.slice(0, 6).map((p, i) => (
-                  <div key={i} className="paragraph-entry">
-                    {p}
-                  </div>
-                ))}
-              </div>
+              <h3>Headings</h3>
+              {page.headings.map((h, i) => (
+                <div className="heading-row" key={i}>
+                  <span className="tag">{h.tag}</span> {h.text}
+                </div>
+              ))}
 
-              {/* Extracted Links + Click to Scrape & Append to RAG */}
-              {scrapedData.links.length > 0 && (
-                <>
-                  <div className="section-title">
-                    Extracted Links ({scrapedData.links.length}) — Click "+ Scrape & Add" to expand RAG
-                  </div>
-                  <div className="links-container">
-                    {scrapedData.links.map((link, i) => {
-                      const isAlreadyIndexed = activeSources.some(
-                        (s) => s.url === link.href
-                      );
-                      const isThisLoading = loadingLinkUrl === link.href;
+              <h3>Paragraphs</h3>
+              {page.paragraphs.slice(0, 6).map((p, i) => (
+                <p className="paragraph" key={i}>
+                  {p}
+                </p>
+              ))}
 
-                      return (
-                        <div key={i} className="link-row">
-                          <a
-                            href={link.href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="link-anchor"
-                            title={link.href}
-                          >
-                            🔗 {link.text || link.href}
-                          </a>
-                          <button
-                            onClick={() => performScrape(link.href, 'append')}
-                            disabled={isThisLoading || isAlreadyIndexed}
-                            className="btn-scrape-link"
-                          >
-                            {isThisLoading
-                              ? 'Scraping...'
-                              : isAlreadyIndexed
-                              ? '✓ In RAG'
-                              : '+ Scrape & Add'}
-                          </button>
-                        </div>
-                      );
-                    })}
+              <h3>Links</h3>
+              {page.links.map((link) => {
+                const added = sources.some((s) => s.url === link.href);
+                return (
+                  <div className="link-row" key={link.href}>
+                    <a href={link.href} target="_blank" rel="noreferrer" title={link.href}>
+                      {link.text}
+                    </a>
+                    <button className="btn small" disabled={added || loadingLink !== null} onClick={() => scrape(link.href, 'append')}>
+                      {added ? '✓ Added' : loadingLink === link.href ? 'Adding…' : '+ Add to chat'}
+                    </button>
                   </div>
-                </>
-              )}
+                );
+              })}
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Resizer Handle */}
+        {/* DIVIDER: drag to resize the chat */}
         <div
-          className={`split-resizer ${isDragging ? 'dragging' : ''}`}
-          onMouseDown={handleMouseDown}
-          title="Drag to adjust width"
-        >
-          <div className="split-resizer-line" />
-        </div>
+          className="divider"
+          title="Drag to resize (double-click to reset)"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDragging(true);
+          }}
+          onPointerMove={onDrag}
+          onPointerUp={() => setDragging(false)}
+          onDoubleClick={() => setChatWidth(40)}
+        />
 
-        {/* RIGHT PANE: Chat (Grey Background) */}
-        <div
-          className="right-pane"
-          style={{ width: `${100 - leftWidth}%` }}
-        >
-          <div className="pane-header">
-            <span>💬 AI Chatbot</span>
-            <button onClick={clearChat} className="btn-secondary">
-              Clear
+        {/* RIGHT: chatbot */}
+        <section className="panel chat-panel">
+          <div className="chat-header">
+            💬 AI Chatbot
+            <button className="btn small" onClick={() => setMessages([WELCOME])}>
+              Clear chat
             </button>
           </div>
 
-          <div className="chat-container">
-            {/* Chat Messages */}
-            <div className="chat-message-list">
-              {messages.map((msg, i) => (
-                <div
-                  key={i}
-                  className={`chat-bubble ${
-                    msg.sender === 'user' ? 'chat-user' : 'chat-ai'
-                  }`}
-                >
-                  <div>{msg.text}</div>
-                  {msg.sender === 'ai' && msg.modelUsed && (
-                    <div className="chat-model-tag">
-                      <span>🤖 {msg.modelUsed}</span>
-                      {msg.sourcesUsed && <span>• 📚 Grounded in scraped data</span>}
-                    </div>
-                  )}
-                </div>
-              ))}
-              {isSending && (
-                <div className="chat-bubble chat-ai" style={{ fontStyle: 'italic', color: '#64748b' }}>
-                  AI is thinking...
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            {/* Suggested Question Chips */}
-            {scrapedData && (
-              <div className="chat-suggestions">
-                <button
-                  className="suggestion-chip"
-                  onClick={() =>
-                    handleSendMessage('Summarize the main content of this website.')
-                  }
-                >
-                  💡 Summarize content
-                </button>
-                <button
-                  className="suggestion-chip"
-                  onClick={() =>
-                    handleSendMessage('What are the key points and topics covered?')
-                  }
-                >
-                  📌 Key topics
-                </button>
-                {activeSources.length > 1 && (
-                  <button
-                    className="suggestion-chip"
-                    onClick={() =>
-                      handleSendMessage(
-                        'Compare and synthesize the information from all the scraped pages in your memory.'
-                      )
-                    }
-                  >
-                    🔄 Compare all sources
-                  </button>
-                )}
-                <button
-                  className="suggestion-chip"
-                  onClick={() =>
-                    handleSendMessage('List 3 interesting takeaways or facts.')
-                  }
-                >
-                  🎯 3 Key facts
-                </button>
+          <div className="messages">
+            {messages.map((m, i) => (
+              <div key={i} className={`bubble ${m.sender}`}>
+                <ReactMarkdown>{m.text}</ReactMarkdown>
+                {m.usedSources && <div className="badge">📚 Used scraped data</div>}
               </div>
-            )}
-
-            {/* Input Bar */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendMessage();
-              }}
-              className="chat-input-row"
-            >
-              <input
-                type="text"
-                value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
-                placeholder="Ask about the website or general questions..."
-                className="chat-input-field"
-                disabled={isSending}
-              />
-              <button
-                type="submit"
-                disabled={isSending || !inputMessage.trim()}
-                className="btn-primary"
-              >
-                Send
-              </button>
-            </form>
+            ))}
+            {sending && <div className="bubble ai typing">Thinking…</div>}
+            <div ref={chatEnd} />
           </div>
-        </div>
-      </div>
+
+          {page && (
+            <div className="chips">
+              {suggestions.map((s) => (
+                <button key={s} className="chip" onClick={() => send(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form
+            className="chat-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(input);
+            }}
+          >
+            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask about the website or anything else…" disabled={sending} />
+            <button className="btn primary" disabled={sending || !input.trim()}>
+              Send
+            </button>
+          </form>
+        </section>
+      </main>
     </div>
   );
 }
