@@ -1,18 +1,22 @@
-import { useState, useRef, useEffect } from 'react';
-import axios from 'axios';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { api, TOKEN_KEY, setUnauthorizedHandler } from './api.js';
+import AuthForm from './components/AuthForm.jsx';
 
-const API = 'http://localhost:5000/api';
 const WELCOME = {
   sender: 'ai',
   text: 'Hello! Enter a website URL above and click **Scrape**. Then ask me anything about it, or any general question.',
 };
 
 export default function App() {
-  // ---------- State ----------
+  // ---------- Auth State ----------
+  const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  // ---------- Workspace State ----------
   const [url, setUrl] = useState('https://en.wikipedia.org/wiki/Web_scraping');
-  const [page, setPage] = useState(null);       // data of the scraped page
-  const [sources, setSources] = useState([]);   // all pages the chatbot knows
+  const [page, setPage] = useState(null);
+  const [sources, setSources] = useState([]);
   const [scraping, setScraping] = useState(false);
   const [loadingLink, setLoadingLink] = useState(null);
   const [error, setError] = useState('');
@@ -22,21 +26,59 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const chatEnd = useRef(null);
 
-  const [chatWidth, setChatWidth] = useState(40); // chat panel width in %
+  const [chatWidth, setChatWidth] = useState(40);
   const [dragging, setDragging] = useState(false);
   const workspace = useRef(null);
+
+  const clearAuth = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    setUser(null);
+    setPage(null);
+    setSources([]);
+    setMessages([WELCOME]);
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(clearAuth);
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    api
+      .get('/auth/me')
+      .then((res) => {
+        setUser(res.data.user);
+        if (res.data.user?.preferences?.chatWidth) {
+          setChatWidth(res.data.user.preferences.chatWidth);
+        }
+      })
+      .catch(() => clearAuth())
+      .finally(() => setAuthChecking(false));
+  }, [clearAuth]);
 
   useEffect(() => {
     chatEnd.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
+  const handleAuth = (loggedInUser) => {
+    setUser(loggedInUser);
+    if (loggedInUser?.preferences?.chatWidth) {
+      setChatWidth(loggedInUser.preferences.chatWidth);
+    }
+  };
+
+  const logout = async () => {
+    await api.post('/auth/logout').catch(() => {});
+    clearAuth();
+  };
+
   // ---------- Scraping ----------
-  // mode "replace" = new website, mode "append" = add a link to the chatbot's knowledge
   const scrape = async (targetUrl, mode) => {
     mode === 'replace' ? setScraping(true) : setLoadingLink(targetUrl);
     setError('');
     try {
-      const res = await axios.post(`${API}/scrape`, { url: targetUrl, mode });
+      const res = await api.post('/scrape', { url: targetUrl, mode });
       if (mode === 'replace') setPage(res.data.data);
       setSources(res.data.sources);
       const note = mode === 'replace' ? 'Scraped' : 'Added';
@@ -56,7 +98,7 @@ export default function App() {
     setInput('');
     setSending(true);
     try {
-      const res = await axios.post(`${API}/chat`, { message: text });
+      const res = await api.post('/chat', { message: text });
       setMessages((m) => [...m, { sender: 'ai', text: res.data.reply, usedSources: res.data.usedSources }]);
     } catch (err) {
       setMessages((m) => [...m, { sender: 'ai', text: '❌ ' + (err.response?.data?.error || err.message) }]);
@@ -66,20 +108,35 @@ export default function App() {
   };
 
   const resetAll = async () => {
-    await axios.post(`${API}/reset`);
+    await api.post('/reset');
     setPage(null);
     setSources([]);
     setMessages([WELCOME]);
   };
 
   // ---------- Resizable chat panel ----------
-  // The divider "captures" the mouse/finger, so dragging keeps working even outside it
+  const saveWidthPref = (w) => {
+    api.patch('/auth/preferences', { chatWidth: Math.round(w) }).catch(() => {});
+  };
+
   const onDrag = (e) => {
     if (!dragging) return;
     const box = workspace.current.getBoundingClientRect();
     const percent = ((box.right - e.clientX) / box.width) * 100;
     setChatWidth(Math.min(70, Math.max(20, percent)));
   };
+
+  if (authChecking) {
+    return (
+      <div className="auth-shell">
+        <div className="empty">Loading session…</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthForm onAuth={handleAuth} />;
+  }
 
   const totalChunks = sources.reduce((sum, s) => sum + s.chunkCount, 0);
   const stats = page && [
@@ -113,12 +170,17 @@ export default function App() {
             Reset
           </button>
         )}
+        <div className="user-pill">
+          <span>@{user.username}</span>
+          <button className="btn small" onClick={logout}>
+            Logout
+          </button>
+        </div>
       </header>
       {error && <div className="error">{error}</div>}
 
       {/* ---------- Workspace: data | divider | chat ---------- */}
       <main className={`workspace ${dragging ? 'dragging' : ''}`} ref={workspace} style={{ '--chat-width': `${chatWidth}%` }}>
-        {/* LEFT: scraped data */}
         <section className="panel data-panel">
           {!page ? (
             <div className="empty">
@@ -175,7 +237,6 @@ export default function App() {
           )}
         </section>
 
-        {/* DIVIDER: drag to resize the chat */}
         <div
           className="divider"
           title="Drag to resize (double-click to reset)"
@@ -184,11 +245,16 @@ export default function App() {
             setDragging(true);
           }}
           onPointerMove={onDrag}
-          onPointerUp={() => setDragging(false)}
-          onDoubleClick={() => setChatWidth(40)}
+          onPointerUp={() => {
+            if (dragging) saveWidthPref(chatWidth);
+            setDragging(false);
+          }}
+          onDoubleClick={() => {
+            setChatWidth(40);
+            saveWidthPref(40);
+          }}
         />
 
-        {/* RIGHT: chatbot */}
         <section className="panel chat-panel">
           <div className="chat-header">
             💬 AI Chatbot

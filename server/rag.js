@@ -3,40 +3,35 @@ import { MemoryVectorStore } from '@langchain/classic/vectorstores/memory';
 import { GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatGroq } from '@langchain/groq';
 
-const MAX_CHUNKS = 40; // per page, keeps us inside the free API limits
+const MAX_CHUNKS = 40; 
 
 if (!process.env.GEMINI_API_KEY) {
   console.error('Missing GEMINI_API_KEY. Add it to server/.env (see .env.example)');
   process.exit(1);
 }
 
-// ---- Models ----
-// ONE embedding model is used for both the page chunks and the user's question,
-// so the vectors always have the same size (dimension) and can be compared.
 const embeddings = new GoogleGenerativeAIEmbeddings({
   apiKey: process.env.GEMINI_API_KEY,
   model: 'gemini-embedding-2',
-  maxRetries: 2, // default is 6 (very slow when the API is busy)
+  maxRetries: 2,
 });
 
 const gemini = new ChatGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
   model: 'gemini-3.5-flash',
-  thinkingConfig: { thinkingLevel: 'LOW' }, // less "thinking" = much faster answers
+  thinkingConfig: { thinkingLevel: 'LOW' }, 
   maxRetries: 1, // if Gemini fails, go to Groq quickly instead of retrying 6 times
 });
 
-// If Gemini fails (rate limit etc.), automatically try Groq
 const llm = process.env.GROQ_API_KEY
   ? gemini.withFallbacks({
       fallbacks: [new ChatGroq({ apiKey: process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile' })],
     })
   : gemini;
 
-// ---- Knowledge base (kept in memory) ----
 const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 1000, chunkOverlap: 200 });
 let vectorStore = new MemoryVectorStore(embeddings);
-let sources = []; // [{ url, title, chunkCount }]
+let sources = [];
 
 export const getSources = () => sources;
 
@@ -55,8 +50,6 @@ export async function indexPage({ url, title, fullText }, mode) {
   await vectorStore.addDocuments(chunks);
   sources.push({ url, title, chunkCount: chunks.length });
 }
-
-// Find the 4 most similar chunks to the question, then ask the LLM
 export async function ask(question) {
   const start = Date.now();
   let context = '';
