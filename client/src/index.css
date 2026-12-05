@@ -281,6 +281,122 @@ input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-light)
 .cache-badge.postgres { background: #dcfce7; color: #166534; }
 .cache-badge.live { background: var(--blue-light); color: var(--blue); }
 
+/* ---------- Full-text search & citations ---------- */
+.sidebar-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; }
+.sidebar-tab {
+  border: none;
+  background: transparent;
+  padding: 5px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sidebar-tab.active { background: #fff; color: var(--text); }
+.fts-snippet { font-size: 0.74rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.fts-snippet mark { background: #fef08a; color: var(--text); padding: 0 2px; border-radius: 3px; }
+
+.citations { margin-top: 8px; font-size: 0.76rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 6px; }
+.citations summary { cursor: pointer; font-weight: 600; color: var(--blue); }
+.citation-item { margin-top: 6px; padding: 6px 8px; background: #f8fafc; border-radius: 6px; }
+.citation-item a { font-weight: 600; color: var(--text); text-decoration: none; display: block; margin-bottom: 2px; }
+.citation-item a:hover { color: var(--blue); }
+.citation-item p { margin: 0; line-height: 1.4; }
+
+/* ---------- Phase 4: Media, Charts, Collections, Analytics ---------- */
+.collections-bar { display: flex; flex-wrap: wrap; gap: 4px; }
+.col-pill {
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.col-pill.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+.col-pill.add { border-style: dashed; }
+.col-form { display: flex; gap: 4px; }
+.col-form input { padding: 4px 8px; font-size: 0.78rem; }
+.col-assign { border: none; background: transparent; cursor: pointer; font-size: 0.75rem; max-width: 24px; }
+
+.data-tabs { display: flex; gap: 6px; margin-top: 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.data-tab {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.data-tab.active { background: var(--blue-light); border-color: var(--blue); color: var(--blue); }
+
+.empty-sub { color: var(--muted); font-size: 0.88rem; padding: 24px 0; text-align: center; }
+
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-top: 14px; }
+.media-card { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #f8fafc; display: flex; flex-direction: column; }
+.media-img { width: 100%; height: 130px; object-fit: contain; background: #fff; padding: 6px; }
+.media-meta { padding: 8px; font-size: 0.76rem; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.media-alt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tables-list, .saved-charts-grid { display: flex; flex-direction: column; gap: 16px; margin-top: 14px; }
+.table-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: #fff; }
+.table-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.chart-toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chart-toolbar select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.78rem; }
+.saved-note { font-size: 0.76rem; color: #166534; margin-bottom: 6px; font-weight: 600; }
+.chart-box { background: #f8fafc; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+.chart-svg { width: 100%; max-height: 220px; display: block; }
+.chart-empty { font-size: 0.82rem; color: var(--muted); text-align: center; padding: 14px; }
+.pie-wrap { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.pie-svg { width: 150px; height: 150px; }
+.pie-legend { display: flex; flex-direction: column; gap: 4px; font-size: 0.76rem; max-width: 260px; }
+.legend-row { display: flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+.legend-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+
+.table-scroll { overflow-x: auto; max-height: 240px; }
+.scraped-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.scraped-table th, .scraped-table td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+.scraped-table th { background: #f8fafc; font-weight: 700; position: sticky; top: 0; }
+
+/* ---------- Analytics modal ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 50;
+}
+.modal-card {
+  width: 100%;
+  max-width: 780px;
+  max-height: 88vh;
+  background: #fff;
+  border-radius: 14px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+.modal-head { display: flex; justify-content: space-between; align-items: center; }
+.modal-head h2 { font-size: 1.15rem; }
+.pref-bar { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; color: var(--muted); }
+.analytics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
+.mini-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #f8fafc; }
+.mini-card h4 { font-size: 0.78rem; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.kv-row { display: flex; justify-content: space-between; gap: 8px; font-size: 0.8rem; padding: 3px 0; border-bottom: 1px solid var(--border); overflow: hidden; }
+.kv-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audit-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+
 @media (max-width: 800px) {
   .history-sidebar { width: 100%; max-height: 220px; margin-right: 0; }
 }
