@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { api, TOKEN_KEY } from '../api.js';
+import { api, TOKEN_KEY } from '../../services/api.js';
+import { useApp } from '../../context/AppContext.jsx';
 
 export default function AuthForm({ onAuth }) {
+  const { theme, toggleTheme } = useApp();
   const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -12,6 +14,17 @@ export default function AuthForm({ onAuth }) {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+
+    if (mode === 'register' && username.trim().length < 3) {
+      return setError('Username must be at least 3 characters.');
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+      return setError('Please enter a valid email address.');
+    }
+    if (password.length < 6) {
+      return setError('Password must be at least 6 characters.');
+    }
+
     setLoading(true);
     try {
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
@@ -29,7 +42,12 @@ export default function AuthForm({ onAuth }) {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <h1>🌐 WebScraper <span>AI</span></h1>
+        <div className="auth-top-row">
+          <h1>🌐 WebScraper <span>AI</span></h1>
+          <button type="button" className="btn small" onClick={toggleTheme}>
+            {theme === 'dark' ? '☀️' : '🌙'}
+          </button>
+        </div>
         <p className="auth-sub">
           {mode === 'login' ? 'Sign in to access your saved scrapes & AI chats' : 'Create an account to save scrapes, history & charts'}
         </p>
@@ -53,13 +71,10 @@ export default function AuthForm({ onAuth }) {
 
         {error && <div className="error">{error}</div>}
 
-        <form className="auth-form" onSubmit={submit}>
+        <form className="auth-form" noValidate onSubmit={submit}>
           {mode === 'register' && (
             <input
               type="text"
-              required
-              minLength={3}
-              maxLength={40}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Username (min 3 chars)"
@@ -67,15 +82,12 @@ export default function AuthForm({ onAuth }) {
           )}
           <input
             type="email"
-            required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Email address"
           />
           <input
             type="password"
-            required
-            minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Password (min 6 chars)"

@@ -2,14 +2,14 @@ import crypto from 'node:crypto';
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import { GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatGroq } from '@langchain/groq';
-import { query, withTransaction } from './db/pool.js';
-import { cacheGet, cacheSet } from './cache/redis.js';
+import { query, withTransaction } from '../config/db.js';
+import { cacheGet, cacheSet } from '../config/redis.js';
 
 const MAX_CHUNKS = 40;
-const QUERY_EMB_TTL = 3600; // 1 hour Redis cache for question embeddings
+const QUERY_EMB_TTL = 3600;
 
 if (!process.env.GEMINI_API_KEY) {
-  console.error('Missing GEMINI_API_KEY. Add it to server/.env (see .env.example)');
+  console.error('Missing GEMINI_API_KEY. Add it to backend/.env (see .env.example)');
   process.exit(1);
 }
 
@@ -37,24 +37,17 @@ function toVectorLiteral(vec) {
   return `[${vec.join(',')}]`;
 }
 
-/**
- * Chunk and embed a scraped page into Neon PostgreSQL `page_chunks` (pgvector).
- * Skips embedding API calls if chunks already exist and content hasn't changed.
- */
 export async function indexPageToDb({ pageId, fullText, contentChanged = false, forceReindex = false }) {
   if (!pageId) return 0;
 
   if (!contentChanged && !forceReindex) {
     const existing = await query(
-      `SELECT COUNT(*)::int AS total,
-              COUNT(embedding)::int AS with_vec
+      `SELECT COUNT(*)::int AS total, COUNT(embedding)::int AS with_vec
        FROM page_chunks WHERE page_id = $1`,
       [pageId]
     );
     const { total, with_vec } = existing.rows[0];
-    if (total > 0 && with_vec > 0) {
-      return total;
-    }
+    if (total > 0 && with_vec > 0) return total;
   }
 
   const docs = await splitter.createDocuments([fullText || '']);
@@ -132,9 +125,6 @@ async function ensureSessionPagesChunked(sessionId) {
   }
 }
 
-/**
- * Hybrid retrieval: combines pgvector cosine similarity with PostgreSQL tsvector FTS.
- */
 async function retrieveChunks(sessionId, question, limit = 4) {
   await ensureSessionPagesChunked(sessionId);
 
@@ -174,7 +164,6 @@ async function retrieveChunks(sessionId, question, limit = 4) {
     if (rows.length > 0) return rows;
   }
 
-  // PostgreSQL Full-Text Search fallback (always returns leading chunks if generic prompt has 0 keyword hits)
   const { rows } = await query(
     `SELECT
        pc.id,

@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import { query } from '../db/pool.js';
-import { requireAuth } from '../middleware/auth.js';
+import { query } from '../config/db.js';
+import { requireAuth } from '../middleware/auth.middleware.js';
+import { isValidUuid, COLOR_RE } from '../utils/validators.js';
 
 const router = Router();
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const COLOR_RE = /^#[0-9a-f]{3,6}$/i;
 
 router.use(requireAuth);
 
@@ -68,7 +67,7 @@ router.delete('/collections/:id', async (req, res) => {
 router.post('/collections/:id/sessions', async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const { sessionId } = req.body || {};
-  if (!Number.isFinite(id) || id <= 0 || !UUID_RE.test(String(sessionId || ''))) {
+  if (!Number.isFinite(id) || id <= 0 || !isValidUuid(sessionId)) {
     return res.status(400).json({ error: 'Invalid collection or session ID.' });
   }
   try {
@@ -94,7 +93,7 @@ router.post('/collections/:id/sessions', async (req, res) => {
 router.delete('/collections/:id/sessions/:sessionId', async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const { sessionId } = req.params;
-  if (!Number.isFinite(id) || id <= 0 || !UUID_RE.test(sessionId)) {
+  if (!Number.isFinite(id) || id <= 0 || !isValidUuid(sessionId)) {
     return res.status(400).json({ error: 'Invalid collection or session ID.' });
   }
   try {
@@ -182,7 +181,7 @@ router.delete('/charts/:id', async (req, res) => {
   }
 });
 
-// ---------- Analytics Dashboard (SQL View + Aggregations) ----------
+// ---------- Analytics ----------
 router.get('/analytics', async (req, res) => {
   try {
     const [summaryRes, domainsRes, cacheRes, modelsRes, logsRes] = await Promise.all([

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
-import { api } from '../api.js';
+import { api } from '../../services/api.js';
+import { downloadCsv } from '../../utils/csvExport.js';
 
 const PALETTE = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6'];
 
@@ -90,7 +91,6 @@ export function SimpleSvgChart({ title, chartType, points }) {
     );
   }
 
-  // Bar chart
   const barSlot = plotW / points.length;
   const barW = Math.max(8, Math.min(36, barSlot * 0.65));
   return (
@@ -129,19 +129,42 @@ function SingleTableCard({ table, onChartSaved }) {
   const [xIndex, setXIndex] = useState(0);
   const [yIndex, setYIndex] = useState(defaultY);
   const [chartType, setChartType] = useState('bar');
+  const [sortCol, setSortCol] = useState(null);
+  const [sortDir, setSortDir] = useState('asc');
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return table.rows;
+    return [...table.rows].sort((a, b) => {
+      const av = a[sortCol] ?? '';
+      const bv = b[sortCol] ?? '';
+      const an = parseNum(av);
+      const bn = parseNum(bv);
+      const cmp = an !== null && bn !== null ? an - bn : String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [table.rows, sortCol, sortDir]);
+
+  const toggleSort = (colIdx) => {
+    if (sortCol === colIdx) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortCol(colIdx);
+      setSortDir('asc');
+    }
+  };
+
   const points = useMemo(
     () =>
-      table.rows
+      sortedRows
         .slice(0, 12)
         .map((r, i) => ({
           label: String(r[xIndex] || `Row ${i + 1}`),
           value: parseNum(r[yIndex]),
         }))
         .filter((p) => p.value !== null),
-    [table, xIndex, yIndex]
+    [sortedRows, xIndex, yIndex]
   );
 
   const saveChart = async () => {
@@ -161,6 +184,11 @@ function SingleTableCard({ table, onChartSaved }) {
     } finally {
       setSaving(false);
     }
+  };
+
+  const exportTableCsv = () => {
+    const slug = (table.caption || 'table').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32);
+    downloadCsv(`${slug || 'table'}.csv`, table.headers, sortedRows);
   };
 
   return (
@@ -183,6 +211,9 @@ function SingleTableCard({ table, onChartSaved }) {
             <option value="line">Line</option>
             <option value="pie">Pie</option>
           </select>
+          <button className="btn small" onClick={exportTableCsv} title="Download table as CSV">
+            ⬇ CSV
+          </button>
           {table.id && (
             <button className="btn small primary" disabled={saving || points.length === 0} onClick={saveChart}>
               {saving ? 'Saving…' : '💾 Save Graph'}
@@ -201,12 +232,14 @@ function SingleTableCard({ table, onChartSaved }) {
           <thead>
             <tr>
               {table.headers.map((h, i) => (
-                <th key={i}>{h}</th>
+                <th key={i} className="sortable-th" onClick={() => toggleSort(i)} title="Click to sort">
+                  {h} {sortCol === i ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {table.rows.slice(0, 15).map((r, ri) => (
+            {sortedRows.slice(0, 20).map((r, ri) => (
               <tr key={ri}>
                 {table.headers.map((_, ci) => (
                   <td key={ci}>{r[ci] ?? ''}</td>

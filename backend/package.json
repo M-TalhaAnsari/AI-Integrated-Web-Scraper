@@ -2,11 +2,11 @@
   "name": "ai-scraper-server",
   "version": "1.0.0",
   "type": "module",
-  "main": "server.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "db:init": "node db/init.js"
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:init": "node src/db/init.js"
   },
   "dependencies": {
     "@langchain/classic": "^1.0.62",

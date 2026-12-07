@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { api } from '../api.js';
-import { SimpleSvgChart, parseNum } from './TableChartViewer.jsx';
+import { api } from '../../services/api.js';
+import { SimpleSvgChart, parseNum } from '../workspace/TableChartViewer.jsx';
 
 export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
   const [data, setData] = useState(null);
@@ -17,7 +17,7 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
       setData(aRes.data);
       setCharts(cRes.data.charts || []);
     } catch {
-      // ignore load failure
+      // ignore
     } finally {
       setLoading(false);
     }
@@ -43,11 +43,18 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
     setCharts((prev) => prev.filter((c) => c.id !== id));
   };
 
+  const cachePoints = (data?.cacheLayers || []).map((c) => ({ label: c.layer, value: c.count }));
+  const domainPoints = (data?.topDomains || []).map((d) => ({ label: d.domain, value: d.count }));
+  const modelPoints = (data?.models || []).map((m) => ({
+    label: m.model.replace(/-versatile|-flash/g, ''),
+    value: m.count,
+  }));
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>📊 DBMS Analytics & Saved Graphs</h2>
+          <h2>📊 DBMS Analytics & Data Visualizations</h2>
           <button className="btn small" onClick={onClose}>Close</button>
         </div>
 
@@ -68,7 +75,10 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
         </div>
 
         {loading || !data ? (
-          <div className="empty-sub">Loading Neon analytics…</div>
+          <div className="empty-sub">
+            <div className="spinner" />
+            <p>Loading Neon analytics…</p>
+          </div>
         ) : (
           <div className="modal-body">
             <div className="stats">
@@ -79,24 +89,38 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
               <div className="stat"><b>{data.summary.liveScrapes}</b><span>Live Scrapes</span></div>
             </div>
 
-            <div className="analytics-grid">
+            <div className="viz-grid">
               <div className="mini-card">
-                <h4>Cache Layers</h4>
-                {data.cacheLayers.length === 0 ? <small>No scrapes yet</small> : data.cacheLayers.map((c) => (
-                  <div className="kv-row" key={c.layer}><span>{c.layer}</span><b>{c.count}</b></div>
-                ))}
+                <h4>Cache Layer Distribution</h4>
+                {cachePoints.length ? (
+                  <SimpleSvgChart title="Cache Layers" chartType="pie" points={cachePoints} />
+                ) : (
+                  <small>No scrapes yet</small>
+                )}
               </div>
               <div className="mini-card">
-                <h4>AI Models</h4>
-                {data.models.length === 0 ? <small>No chats yet</small> : data.models.map((m) => (
-                  <div className="kv-row" key={m.model}><span>{m.model}</span><b>{m.count} ({m.avg_latency_ms}ms)</b></div>
-                ))}
+                <h4>Top Scraped Domains</h4>
+                {domainPoints.length ? (
+                  <SimpleSvgChart title="Top Domains" chartType="bar" points={domainPoints} />
+                ) : (
+                  <small>No domains yet</small>
+                )}
               </div>
               <div className="mini-card">
-                <h4>Top Domains</h4>
-                {data.topDomains.length === 0 ? <small>No domains yet</small> : data.topDomains.map((d) => (
-                  <div className="kv-row" key={d.domain}><span>{d.domain}</span><b>{d.count}</b></div>
-                ))}
+                <h4>AI Model Usage & Latency</h4>
+                {modelPoints.length ? (
+                  <>
+                    <SimpleSvgChart title="AI Models" chartType="bar" points={modelPoints} />
+                    {data.models.map((m) => (
+                      <div className="kv-row" key={m.model}>
+                        <span>{m.model}</span>
+                        <b>{m.count} calls · {m.avg_latency_ms}ms avg</b>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <small>No chats yet</small>
+                )}
               </div>
             </div>
 

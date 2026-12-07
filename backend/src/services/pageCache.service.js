@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { scrapeWebsite } from '../scraper.js';
-import { query, withTransaction } from '../db/pool.js';
-import { cacheGet, cacheSet, cacheDel } from '../cache/redis.js';
+import { scrapeWebsite } from './scraper.service.js';
+import { query, withTransaction } from '../config/db.js';
+import { cacheGet, cacheSet, cacheDel } from '../config/redis.js';
 
 const CACHE_TTL_REDIS = 300;
 const TRACKING_PARAMS = new Set([

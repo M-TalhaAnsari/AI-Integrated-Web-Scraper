@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { api } from '../api.js';
+import { api } from '../../services/api.js';
 
 function HighlightSnippet({ text }) {
   const parts = String(text || '').split(/(\[\[.*?\]\])/g);
@@ -39,6 +39,8 @@ export default function HistorySidebar({
   const [ftsLoading, setFtsLoading] = useState(false);
   const [newColName, setNewColName] = useState('');
   const [showNewCol, setShowNewCol] = useState(false);
+  const [pageNum, setPageNum] = useState(1);
+  const PER_PAGE = 8;
 
   useEffect(() => {
     if (mode !== 'content') return;
@@ -177,66 +179,75 @@ export default function HistorySidebar({
         ) : sessions.length === 0 ? (
           <div className="history-empty">No saved sessions yet</div>
         ) : (
-          sessions.map((s) => (
-            <div
-              key={s.id}
-              className={`history-item ${s.id === activeSessionId ? 'active' : ''}`}
-              onClick={() => editingId !== s.id && onSelect(s.id)}
-            >
-              {editingId === s.id ? (
-                <input
-                  className="history-rename"
-                  autoFocus
-                  value={draftTitle}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  onBlur={() => commitRename(s.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename(s.id);
-                    if (e.key === 'Escape') setEditingId(null);
-                  }}
-                />
-              ) : (
-                <>
-                  <div className="history-title" title={s.title}>
-                    {s.title}
-                  </div>
-                  <div className="history-meta">
-                    <span>{s.page_count} pg · {s.message_count} msg</span>
-                    <span className="history-actions" onClick={(e) => e.stopPropagation()}>
-                      {collections.length > 0 && (
-                        <select
-                          className="col-assign"
-                          value=""
-                          title="Add to folder"
-                          onChange={(e) => {
-                            if (e.target.value) onAssignCollection(Number(e.target.value), s.id);
+          <>
+            {sessions.slice((pageNum - 1) * PER_PAGE, pageNum * PER_PAGE).map((s) => (
+              <div
+                key={s.id}
+                className={`history-item ${s.id === activeSessionId ? 'active' : ''}`}
+                onClick={() => editingId !== s.id && onSelect(s.id)}
+              >
+                {editingId === s.id ? (
+                  <input
+                    className="history-rename"
+                    autoFocus
+                    value={draftTitle}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    onBlur={() => commitRename(s.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRename(s.id);
+                      if (e.key === 'Escape') setEditingId(null);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <div className="history-title" title={s.title}>
+                      {s.title}
+                    </div>
+                    <div className="history-meta">
+                      <span>{s.page_count} pg · {s.message_count} msg</span>
+                      <span className="history-actions" onClick={(e) => e.stopPropagation()}>
+                        {collections.length > 0 && (
+                          <select
+                            className="col-assign"
+                            value=""
+                            title="Add to folder"
+                            onChange={(e) => {
+                              if (e.target.value) onAssignCollection(Number(e.target.value), s.id);
+                            }}
+                          >
+                            <option value="">📁</option>
+                            {collections.map((c) => (
+                              <option key={c.id} value={c.id}>{c.name}</option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          title="Rename"
+                          onClick={() => {
+                            setEditingId(s.id);
+                            setDraftTitle(s.title);
                           }}
                         >
-                          <option value="">📁</option>
-                          {collections.map((c) => (
-                            <option key={c.id} value={c.id}>{c.name}</option>
-                          ))}
-                        </select>
-                      )}
-                      <button
-                        title="Rename"
-                        onClick={() => {
-                          setEditingId(s.id);
-                          setDraftTitle(s.title);
-                        }}
-                      >
-                        ✎
-                      </button>
-                      <button title="Delete" onClick={() => onDelete(s.id)}>
-                        ×
-                      </button>
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-          ))
+                          ✎
+                        </button>
+                        <button title="Delete" onClick={() => onDelete(s.id)}>
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+            {sessions.length > PER_PAGE && (
+              <div className="paginator compact">
+                <button className="btn small" disabled={pageNum <= 1} onClick={() => setPageNum((p) => p - 1)}>‹</button>
+                <span>{pageNum}/{Math.ceil(sessions.length / PER_PAGE)}</span>
+                <button className="btn small" disabled={pageNum >= Math.ceil(sessions.length / PER_PAGE)} onClick={() => setPageNum((p) => p + 1)}>›</button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </aside>

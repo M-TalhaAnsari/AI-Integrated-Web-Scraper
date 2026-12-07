@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { query, isDbConfigured } from '../db/pool.js';
-import { blacklistToken } from '../cache/redis.js';
-import { requireAuth, signAccessToken, rateLimit } from '../middleware/auth.js';
+import { query, isDbConfigured } from '../config/db.js';
+import { blacklistToken } from '../config/redis.js';
+import { requireAuth, signAccessToken, rateLimit } from '../middleware/auth.middleware.js';
+import { EMAIL_RE } from '../utils/validators.js';
 
 const router = Router();
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 function sanitizeUser(row) {
   return {
@@ -20,7 +20,7 @@ function sanitizeUser(row) {
 
 router.post('/register', rateLimit('auth-register', 10, 60), async (req, res) => {
   if (!isDbConfigured()) {
-    return res.status(503).json({ error: 'Database not configured. Add DATABASE_URL to server/.env.' });
+    return res.status(503).json({ error: 'Database not configured. Add DATABASE_URL to backend/.env.' });
   }
 
   const username = String(req.body?.username || '').trim();
@@ -69,7 +69,7 @@ router.post('/register', rateLimit('auth-register', 10, 60), async (req, res) =>
 
 router.post('/login', rateLimit('auth-login', 20, 60), async (req, res) => {
   if (!isDbConfigured()) {
-    return res.status(503).json({ error: 'Database not configured. Add DATABASE_URL to server/.env.' });
+    return res.status(503).json({ error: 'Database not configured. Add DATABASE_URL to backend/.env.' });
   }
 
   const email = String(req.body?.email || '').trim().toLowerCase();
@@ -156,6 +156,12 @@ router.patch('/preferences', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'preferredModel must be gemini or groq.' });
     }
     patch.preferredModel = req.body.preferredModel;
+  }
+  if (req.body?.theme !== undefined) {
+    if (!['light', 'dark'].includes(req.body.theme)) {
+      return res.status(400).json({ error: 'theme must be light or dark.' });
+    }
+    patch.theme = req.body.theme;
   }
   if (Object.keys(patch).length === 0) {
     return res.status(400).json({ error: 'No valid preference fields provided.' });

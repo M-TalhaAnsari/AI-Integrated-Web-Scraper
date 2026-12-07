@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 
 let client = null;
 let ready = false;
+let warnedOnce = false;
 const memoryFallbackBlacklist = new Map();
 const memoryFallbackLimits = new Map();
 
@@ -15,11 +16,13 @@ function initRedis() {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     connectTimeout: 5000,
+    retryStrategy: (times) => (times > 3 ? null : Math.min(times * 500, 2000)),
     ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
   });
 
   redis.on('ready', () => {
     ready = true;
+    warnedOnce = false;
     console.log('[Redis] Connected & ready.');
   });
   redis.on('close', () => {
@@ -27,7 +30,11 @@ function initRedis() {
   });
   redis.on('error', (err) => {
     ready = false;
-    console.warn('[Redis warning]', err.message);
+    if (!warnedOnce) {
+      warnedOnce = true;
+      const reason = err?.message || err?.code || 'Connection refused';
+      console.warn(`[Redis warning] ${reason} — falling back to Neon/in-memory mode.`);
+    }
   });
 
   redis.connect().catch(() => {});

@@ -1,13 +1,12 @@
 import { Router } from 'express';
-import { query } from '../db/pool.js';
-import { requireAuth } from '../middleware/auth.js';
+import { query } from '../config/db.js';
+import { requireAuth } from '../middleware/auth.middleware.js';
+import { isValidUuid } from '../utils/validators.js';
 
 const router = Router();
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 router.use(requireAuth);
 
-// List user's active scrape/chat history sessions (with optional ?q= and ?collectionId=)
 router.get('/', async (req, res) => {
   const q = String(req.query?.q || '').trim();
   const collectionId = req.query?.collectionId ? parseInt(req.query.collectionId, 10) : null;
@@ -67,10 +66,9 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Load a single session with its scraped pages, exact chunk counts & citations
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
-  if (!UUID_RE.test(id)) {
+  if (!isValidUuid(id)) {
     return res.status(400).json({ error: 'Invalid session ID.' });
   }
 
@@ -162,10 +160,9 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// Rename a session
 router.patch('/:id', async (req, res) => {
   const { id } = req.params;
-  if (!UUID_RE.test(id)) {
+  if (!isValidUuid(id)) {
     return res.status(400).json({ error: 'Invalid session ID.' });
   }
   const title = String(req.body?.title || '').trim();
@@ -190,10 +187,9 @@ router.patch('/:id', async (req, res) => {
   }
 });
 
-// Soft-delete a session
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
-  if (!UUID_RE.test(id)) {
+  if (!isValidUuid(id)) {
     return res.status(400).json({ error: 'Invalid session ID.' });
   }
 
@@ -213,10 +209,9 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
-// Clear chat messages inside a session while keeping scraped pages
 router.delete('/:id/messages', async (req, res) => {
   const { id } = req.params;
-  if (!UUID_RE.test(id)) {
+  if (!isValidUuid(id)) {
     return res.status(400).json({ error: 'Invalid session ID.' });
   }
 
