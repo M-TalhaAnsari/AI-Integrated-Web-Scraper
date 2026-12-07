@@ -1,11 +1,38 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../config/db.js';
 import { requireAuth, rateLimit } from '../middleware/auth.middleware.js';
-import { getCachedOrScrape } from '../services/pageCache.service.js';
+import { getCachedOrScrape, normalizeUrl } from '../services/pageCache.service.js';
 import { indexPageToDb } from '../services/rag.service.js';
 import { isValidUuid } from '../utils/validators.js';
 
 const router = Router();
+
+// SSRF-safe image download proxy so frontend can bundle external images cleanly
+router.get('/image-proxy', requireAuth, async (req, res) => {
+  try {
+    const { normalizedUrl } = normalizeUrl(req.query?.url);
+    const upstream = await fetch(normalizedUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `Image host returned ${upstream.status}` });
+    }
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    if (!contentType.startsWith('image/')) {
+      return res.status(400).json({ error: 'URL did not return an image' });
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > 10 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Image exceeds 10MB limit' });
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(buf);
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
 
 router.post('/', requireAuth, rateLimit('scrape', 30, 60), async (req, res) => {
   try {

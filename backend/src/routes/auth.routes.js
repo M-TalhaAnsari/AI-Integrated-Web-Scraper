@@ -182,4 +182,55 @@ router.patch('/preferences', requireAuth, async (req, res) => {
   }
 });
 
+router.patch('/profile', requireAuth, async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+
+  if (username.length < 3 || username.length > 40) {
+    return res.status(400).json({ error: 'Username must be 3 to 40 characters.' });
+  }
+  if (!EMAIL_RE.test(email)) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
+  }
+
+  try {
+    const { rows } = await query(
+      `UPDATE users
+       SET username = $1, email = $2
+       WHERE id = $3
+       RETURNING id, username, email, role, preferences, created_at`,
+      [username, email, req.user.id]
+    );
+    return res.json({ user: sanitizeUser(rows[0]) });
+  } catch (err) {
+    if (err.code === '23505') {
+      const field = err.constraint?.includes('email') ? 'Email' : 'Username';
+      return res.status(409).json({ error: `${field} is already taken.` });
+    }
+    console.error('[Profile update error]', err.message);
+    return res.status(500).json({ error: 'Failed to update profile.' });
+  }
+});
+
+router.patch('/password', requireAuth, async (req, res) => {
+  const currentPassword = String(req.body?.currentPassword || '');
+  const newPassword = String(req.body?.newPassword || '');
+  if (!currentPassword || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Current password and new password (min 6 chars) are required.' });
+  }
+
+  try {
+    const { rows } = await query(`SELECT password_hash FROM users WHERE id = $1`, [req.user.id]);
+    if (!rows[0] || !(await bcrypt.compare(currentPassword, rows[0].password_hash))) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [newHash, req.user.id]);
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[Password update error]', err.message);
+    return res.status(500).json({ error: 'Failed to update password.' });
+  }
+});
+
 export default router;
