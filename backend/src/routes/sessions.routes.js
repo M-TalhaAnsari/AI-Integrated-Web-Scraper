@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { query } from '../config/db.js';
+import { cacheGet, cacheSet, cacheDel } from '../config/redis.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { isValidUuid } from '../utils/validators.js';
 
@@ -72,56 +73,63 @@ router.get('/:id', async (req, res) => {
     return res.status(400).json({ error: 'Invalid session ID.' });
   }
 
+  const cacheKey = `session:v1:${req.user.id}:${id}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached) {
+    return res.json(cached);
+  }
+
   try {
-    const sessionRes = await query(
-      `SELECT id, title, created_at, updated_at
-       FROM chat_sessions
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
-      [id, req.user.id]
-    );
+    const [sessionRes, pagesRes, msgRes] = await Promise.all([
+      query(
+        `SELECT id, title, created_at, updated_at
+         FROM chat_sessions
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        [id, req.user.id]
+      ),
+      query(
+        `SELECT p.id, p.original_url AS url, p.normalized_url AS "normalizedUrl", p.title,
+                p.meta_description AS "metaDescription", p.headings, p.paragraphs, p.links,
+                p.stats, p.scraped_at AS "scrapedAt", sp.role, sp.added_at,
+                COUNT(pc.id)::int AS "chunkCount"
+         FROM session_pages sp
+         JOIN scraped_pages p ON p.id = sp.page_id
+         LEFT JOIN page_chunks pc ON pc.page_id = p.id
+         WHERE sp.session_id = $1
+         GROUP BY p.id, sp.role, sp.added_at
+         ORDER BY (sp.role = 'primary') DESC, sp.added_at ASC`,
+        [id]
+      ),
+      query(
+        `SELECT m.id, m.sender, m.content AS text, m.used_sources AS "usedSources",
+                m.cited_chunk_ids AS "citedChunkIds", m.model_used AS "modelUsed",
+                m.latency_ms AS "latencyMs", m.created_at AS "createdAt",
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', pc.id,
+                        'title', p.title,
+                        'url', p.original_url,
+                        'snippet', CASE WHEN length(pc.content) > 220 THEN left(pc.content, 220) || '…' ELSE pc.content END
+                      )
+                    )
+                    FROM page_chunks pc
+                    JOIN scraped_pages p ON p.id = pc.page_id
+                    WHERE pc.id = ANY(m.cited_chunk_ids)
+                  ),
+                  '[]'::json
+                ) AS citations
+         FROM chat_messages m
+         WHERE m.session_id = $1
+         ORDER BY m.created_at ASC, m.id ASC`,
+        [id]
+      ),
+    ]);
+
     if (!sessionRes.rows[0]) {
       return res.status(404).json({ error: 'Session not found.' });
     }
-
-    const pagesRes = await query(
-      `SELECT p.id, p.original_url AS url, p.normalized_url AS "normalizedUrl", p.title,
-              p.meta_description AS "metaDescription", p.headings, p.paragraphs, p.links,
-              p.stats, p.scraped_at AS "scrapedAt", sp.role, sp.added_at,
-              COUNT(pc.id)::int AS "chunkCount"
-       FROM session_pages sp
-       JOIN scraped_pages p ON p.id = sp.page_id
-       LEFT JOIN page_chunks pc ON pc.page_id = p.id
-       WHERE sp.session_id = $1
-       GROUP BY p.id, sp.role, sp.added_at
-       ORDER BY (sp.role = 'primary') DESC, sp.added_at ASC`,
-      [id]
-    );
-
-    const msgRes = await query(
-      `SELECT m.id, m.sender, m.content AS text, m.used_sources AS "usedSources",
-              m.cited_chunk_ids AS "citedChunkIds", m.model_used AS "modelUsed",
-              m.latency_ms AS "latencyMs", m.created_at AS "createdAt",
-              COALESCE(
-                (
-                  SELECT json_agg(
-                    json_build_object(
-                      'id', pc.id,
-                      'title', p.title,
-                      'url', p.original_url,
-                      'snippet', CASE WHEN length(pc.content) > 220 THEN left(pc.content, 220) || '…' ELSE pc.content END
-                    )
-                  )
-                  FROM page_chunks pc
-                  JOIN scraped_pages p ON p.id = pc.page_id
-                  WHERE pc.id = ANY(m.cited_chunk_ids)
-                ),
-                '[]'::json
-              ) AS citations
-       FROM chat_messages m
-       WHERE m.session_id = $1
-       ORDER BY m.created_at ASC, m.id ASC`,
-      [id]
-    );
 
     const primaryPage = pagesRes.rows.find((p) => p.role === 'primary') || pagesRes.rows[0] || null;
     if (primaryPage) {
@@ -148,12 +156,14 @@ router.get('/:id', async (req, res) => {
       chunkCount: p.chunkCount,
     }));
 
-    return res.json({
+    const payload = {
       session: sessionRes.rows[0],
       primaryPage,
       sources,
       messages: msgRes.rows,
-    });
+    };
+    await cacheSet(cacheKey, payload, 120);
+    return res.json(payload);
   } catch (err) {
     console.error('[Get session error]', err.message);
     return res.status(500).json({ error: 'Failed to load session.' });
@@ -180,6 +190,7 @@ router.patch('/:id', async (req, res) => {
     if (!rows[0]) {
       return res.status(404).json({ error: 'Session not found.' });
     }
+    await cacheDel(`session:v1:${req.user.id}:${id}`);
     return res.json({ session: rows[0] });
   } catch (err) {
     console.error('[Rename session error]', err.message);
@@ -202,6 +213,7 @@ router.delete('/:id', async (req, res) => {
     if (rowCount === 0) {
       return res.status(404).json({ error: 'Session not found.' });
     }
+    await cacheDel(`session:v1:${req.user.id}:${id}`);
     return res.json({ success: true });
   } catch (err) {
     console.error('[Delete session error]', err.message);
@@ -224,6 +236,7 @@ router.delete('/:id/messages', async (req, res) => {
       return res.status(404).json({ error: 'Session not found.' });
     }
     await query(`DELETE FROM chat_messages WHERE session_id = $1`, [id]);
+    await cacheDel(`session:v1:${req.user.id}:${id}`);
     return res.json({ success: true });
   } catch (err) {
     console.error('[Clear messages error]', err.message);

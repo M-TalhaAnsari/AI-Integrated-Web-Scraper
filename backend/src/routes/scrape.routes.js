@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../config/db.js';
+import { cacheDel } from '../config/redis.js';
 import { requireAuth, rateLimit } from '../middleware/auth.middleware.js';
 import { getCachedOrScrape, normalizeUrl } from '../services/pageCache.service.js';
 import { indexPageToDb } from '../services/rag.service.js';
@@ -124,6 +125,7 @@ router.post('/', requireAuth, rateLimit('scrape', 30, 60), async (req, res) => {
       [activeSessionId]
     );
 
+    await cacheDel(`session:v1:${req.user.id}:${activeSessionId}`);
     return res.json({
       sessionId: activeSessionId,
       data: result.page,

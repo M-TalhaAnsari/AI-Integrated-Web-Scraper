@@ -1,61 +1,53 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from './services/api.js';
 import { useApp } from './context/AppContext.jsx';
+import BrandLogo from './components/common/BrandLogo.jsx';
+import Footer from './components/common/Footer.jsx';
+import SeoInspectorModal from './components/common/SeoInspectorModal.jsx';
+import LandingPage from './components/landing/LandingPage.jsx';
+import PlanModal from './components/landing/PlanModal.jsx';
 import AuthForm from './components/auth/AuthForm.jsx';
-import HistorySidebar from './components/sidebar/HistorySidebar.jsx';
 import ScrapedDataPanel from './components/workspace/ScrapedDataPanel.jsx';
 import ChatPanel from './components/workspace/ChatPanel.jsx';
-import AnalyticsModal from './components/analytics/AnalyticsModal.jsx';
+import HistoryAnalyticsPage from './components/pages/HistoryAnalyticsPage.jsx';
+import SettingsPage from './components/pages/SettingsPage.jsx';
 
-const CHAT_CACHE_KEY = 'webscraper_last_chat';
 const WELCOME = {
   sender: 'ai',
   text: 'Hello! Enter a website URL above and click **Scrape**. Then ask me anything about it, or any general question.',
 };
 
-function readCachedChat() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(CHAT_CACHE_KEY) || 'null');
-    return Array.isArray(raw) && raw.length ? raw : [WELCOME];
-  } catch {
-    return [WELCOME];
-  }
-}
-
 export default function App() {
-  const {
-    user,
-    setUser,
-    authChecking,
-    theme,
-    toggleTheme,
-    urlHistory,
-    addUrlHistory,
-    clearUrlHistory,
-    clearAuth,
-  } = useApp();
+  const { user, setUser, refreshProfile, authChecking, theme, toggleTheme, clearAuth } = useApp();
 
-  const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [authScreen, setAuthScreen] = useState(null);
+  const [activePage, setActivePage] = useState('workspace');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [seoOpen, setSeoOpen] = useState(false);
+  const [planModal, setPlanModal] = useState(null);
+
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [collections, setCollections] = useState([]);
   const [activeCollectionId, setActiveCollectionId] = useState(null);
-  const [historyOpen, setHistoryOpen] = useState(true);
   const [historySearch, setHistorySearch] = useState('');
 
   const [url, setUrl] = useState('https://en.wikipedia.org/wiki/Web_scraping');
   const [page, setPage] = useState(null);
+  const [highlightQuery, setHighlightQuery] = useState('');
   const [cacheSource, setCacheSource] = useState(null);
   const [sources, setSources] = useState([]);
   const [scraping, setScraping] = useState(false);
   const [loadingLink, setLoadingLink] = useState(null);
   const [error, setError] = useState('');
 
-  const [messages, setMessages] = useState(readCachedChat);
+  const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
 
   const [chatWidth, setChatWidth] = useState(40);
+  const [chatCollapsed, setChatCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const workspace = useRef(null);
 
@@ -93,17 +85,9 @@ export default function App() {
     return () => clearTimeout(t);
   }, [historySearch, activeCollectionId, user, fetchSessions]);
 
-  useEffect(() => {
-    localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify(messages.slice(-40)));
-  }, [messages]);
-
-  const handleAuth = (loggedInUser) => {
-    setUser(loggedInUser);
-  };
-
-  const logout = async () => {
+  const performLogout = async () => {
+    setConfirmLogout(false);
     await api.post('/auth/logout').catch(() => {});
-    localStorage.removeItem(CHAT_CACHE_KEY);
     setSessions([]);
     setCollections([]);
     setActiveCollectionId(null);
@@ -112,28 +96,22 @@ export default function App() {
     setCacheSource(null);
     setSources([]);
     setMessages([WELCOME]);
+    setAuthScreen(null);
     clearAuth();
   };
 
-  const startNewSession = () => {
-    setSessionId(null);
-    setPage(null);
-    setCacheSource(null);
-    setSources([]);
-    setMessages([WELCOME]);
-    setError('');
-  };
-
-  const loadSession = async (id) => {
+  const loadSession = async (id, searchHighlight = '') => {
     setError('');
     try {
       const res = await api.get(`/sessions/${id}`);
       setSessionId(id);
       setPage(res.data.primaryPage);
+      setHighlightQuery(searchHighlight);
       if (res.data.primaryPage?.url) setUrl(res.data.primaryPage.url);
       setCacheSource('postgres');
       setSources(res.data.sources || []);
       setMessages(res.data.messages?.length ? res.data.messages : [WELCOME]);
+      setActivePage('workspace');
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     }
@@ -142,7 +120,12 @@ export default function App() {
   const deleteSession = async (id) => {
     try {
       await api.delete(`/sessions/${id}`);
-      if (id === sessionId) startNewSession();
+      if (id === sessionId) {
+        setSessionId(null);
+        setPage(null);
+        setSources([]);
+        setMessages([WELCOME]);
+      }
       fetchSessions(historySearch, activeCollectionId);
     } catch (err) {
       setError(err.response?.data?.error || err.message);
@@ -206,10 +189,10 @@ export default function App() {
         sessionId: sid,
         forceRefresh,
       });
-      addUrlHistory(targetUrl.trim());
       setSessionId(res.data.sessionId);
       if (mode === 'replace') {
         setPage(res.data.data);
+        setHighlightQuery('');
         setCacheSource(res.data.cacheSource);
         if (!targetSessionId) {
           setMessages([WELCOME, { sender: 'ai', text: res.data.statusMessage }]);
@@ -221,6 +204,7 @@ export default function App() {
       }
       setSources(res.data.sources);
       fetchSessions(historySearch, activeCollectionId);
+      refreshProfile().catch(() => {});
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     } finally {
@@ -271,6 +255,12 @@ export default function App() {
     if (!dragging) return;
     const box = workspace.current.getBoundingClientRect();
     const percent = ((box.right - e.clientX) / box.width) * 100;
+    if (percent < 18) {
+      setChatCollapsed(true);
+      setDragging(false);
+      return;
+    }
+    setChatCollapsed(false);
     setChatWidth(Math.min(70, Math.max(20, percent)));
   };
 
@@ -286,76 +276,187 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthForm onAuth={handleAuth} />;
+    if (!authScreen) {
+      return <LandingPage onNavigateAuth={(mode) => setAuthScreen(mode)} />;
+    }
+    return (
+      <AuthForm
+        initialMode={authScreen}
+        onAuth={(u) => {
+          setUser(u);
+          refreshProfile().catch(() => {});
+        }}
+        onBack={() => setAuthScreen(null)}
+      />
+    );
   }
 
   return (
     <div className="app">
-      <header className="topbar">
-        <button className="btn small" onClick={() => setHistoryOpen((v) => !v)} title="Toggle history">
-          {historyOpen ? '◀ History' : '▶ History'}
-        </button>
-        <h1>🌐 WebScraper <span>AI</span></h1>
-        <form
-          className="url-form"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            scrape(url, 'replace');
-          }}
+      {/* Main Bar: Left ☰ hover menu | Center Brand | Right user & theme */}
+      <header className="topbar main-bar">
+        <div
+          className="hamburger-wrap"
+          onMouseEnter={() => setMenuOpen(true)}
+          onMouseLeave={() => setMenuOpen(false)}
         >
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://example.com"
-          />
-          <button className="btn primary" disabled={scraping}>
-            {scraping ? 'Scraping…' : 'Scrape'}
+          <button
+            type="button"
+            className="hamburger-btn"
+            aria-label="Open menu"
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            ☰
           </button>
-        </form>
-        <button className="btn small" onClick={() => setAnalyticsOpen(true)}>
-          📊 Analytics
-        </button>
-        <button className="btn small" onClick={toggleTheme} title="Toggle dark/light mode">
-          {theme === 'dark' ? '☀️ Light' : '🌙 Dark'}
-        </button>
-        <div className="user-pill">
-          <span>@{user.username}</span>
-          <button className="btn small" onClick={logout}>
-            Logout
+          {menuOpen && (
+            <div className="hamburger-menu">
+              <button
+                type="button"
+                className={activePage === 'workspace' ? 'active' : ''}
+                onClick={() => { setActivePage('workspace'); setMenuOpen(false); }}
+              >
+                🔍 Workspace
+              </button>
+              <button
+                type="button"
+                className={activePage === 'history' ? 'active' : ''}
+                onClick={() => { setActivePage('history'); setMenuOpen(false); }}
+              >
+                🕘 History &amp; Analytics
+              </button>
+              <button
+                type="button"
+                className={activePage === 'settings' ? 'active' : ''}
+                onClick={() => { setActivePage('settings'); setMenuOpen(false); }}
+              >
+                ⚙️ Settings
+              </button>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                onClick={() => { setSeoOpen(true); setMenuOpen(false); }}
+              >
+                🔎 SEO &amp; Link Inspector
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanModal({ name: 'Pro', price: '$19/mo', limit: '250 scrapes / day' });
+                  setMenuOpen(false);
+                }}
+              >
+                💎 Paid Plans
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-center">
+          <BrandLogo size={26} />
+        </div>
+
+        <div className="topbar-right">
+          <button type="button" className="btn small" onClick={toggleTheme} title="Toggle dark/light mode">
+            {theme === 'dark' ? '☀️' : '🌙'}
           </button>
+          <div className="user-pill">
+            <span className="user-avatar">{user.username[0]?.toUpperCase()}</span>
+            <span>@{user.username}</span>
+            <button type="button" className="btn small" onClick={() => setConfirmLogout(true)}>
+              Logout
+            </button>
+          </div>
         </div>
       </header>
 
-      {urlHistory.length > 0 && (
-        <div className="url-history-bar">
-          <span className="uh-label">Recent URLs:</span>
-          {urlHistory.map((item) => (
+      {/* Secondary URL Scraping Bar */}
+      {activePage === 'workspace' && (
+        <div className="scrape-subbar">
+          <form
+            className="url-form"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              scrape(url, 'replace');
+            }}
+          >
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="Enter any website URL to scrape (e.g. https://en.wikipedia.org/wiki/Web_scraping)"
+            />
+            <button className="btn primary" disabled={scraping}>
+              {scraping ? 'Scraping…' : 'Scrape'}
+            </button>
+          </form>
+          {chatCollapsed && (
             <button
-              key={item}
               type="button"
-              className="uh-chip"
-              title={item}
+              className="btn small primary"
               onClick={() => {
-                setUrl(item);
-                scrape(item, 'replace');
+                setChatCollapsed(false);
+                setChatWidth(38);
               }}
             >
-              {item.replace(/^https?:\/\//, '').slice(0, 34)}
+              💬 Open Chat
             </button>
-          ))}
-          <button type="button" className="uh-clear" onClick={clearUrlHistory}>
-            Clear
-          </button>
+          )}
         </div>
       )}
 
       {error && <div className="error">{error}</div>}
 
-      <main className={`workspace ${dragging ? 'dragging' : ''}`} ref={workspace} style={{ '--chat-width': `${chatWidth}%` }}>
-        <HistorySidebar
-          open={historyOpen}
+      {activePage === 'workspace' && (
+        <main className={`workspace ${dragging ? 'dragging' : ''}`} ref={workspace} style={{ '--chat-width': `${chatWidth}%` }}>
+          <ScrapedDataPanel
+            key={page?.normalizedUrl || 'empty'}
+            page={page}
+            cacheSource={cacheSource}
+            sources={sources}
+            scraping={scraping}
+            loadingLink={loadingLink}
+            initialFilter={highlightQuery}
+            onForceRefresh={() => scrape(page.url, 'replace', { forceRefresh: true, targetSessionId: sessionId })}
+            onAppendLink={(href) => scrape(href, 'append')}
+          />
+
+          {!chatCollapsed && (
+            <>
+              <div
+                className="divider"
+                title="Drag to resize (drag far right to collapse)"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setDragging(true);
+                }}
+                onPointerMove={onDrag}
+                onPointerUp={() => {
+                  if (dragging && !chatCollapsed) saveWidthPref(chatWidth);
+                  setDragging(false);
+                }}
+                onDoubleClick={() => {
+                  setChatWidth(40);
+                  saveWidthPref(40);
+                }}
+              />
+
+              <ChatPanel
+                messages={messages}
+                input={input}
+                sending={sending}
+                hasPage={Boolean(page)}
+                onInputChange={setInput}
+                onSend={send}
+                onClearChat={clearChat}
+              />
+            </>
+          )}
+        </main>
+      )}
+
+      {activePage === 'history' && (
+        <HistoryAnalyticsPage
           sessions={sessions}
           activeSessionId={sessionId}
           collections={collections}
@@ -365,58 +466,42 @@ export default function App() {
           onAssignCollection={assignCollection}
           search={historySearch}
           onSearchChange={setHistorySearch}
-          onSelect={loadSession}
-          onNew={startNewSession}
-          onDelete={deleteSession}
-          onRename={renameSession}
+          onSelectSession={(id) => loadSession(id)}
+          onOpenSearchMatch={(id, q) => loadSession(id, q)}
+          onDeleteSession={deleteSession}
+          onRenameSession={renameSession}
         />
+      )}
 
-        <ScrapedDataPanel
-          key={page?.normalizedUrl || 'empty'}
-          page={page}
-          cacheSource={cacheSource}
-          sources={sources}
-          scraping={scraping}
-          loadingLink={loadingLink}
-          onForceRefresh={() => scrape(page.url, 'replace', { forceRefresh: true, targetSessionId: sessionId })}
-          onAppendLink={(href) => scrape(href, 'append')}
+      {activePage === 'settings' && <SettingsPage />}
+
+      {activePage !== 'workspace' && (
+        <Footer
+          onNavigate={setActivePage}
+          onOpenSeo={() => setSeoOpen(true)}
+          onOpenPlans={() => setPlanModal({ name: 'Pro', price: '$19/mo', limit: '250 scrapes / day' })}
         />
+      )}
 
-        <div
-          className="divider"
-          title="Drag to resize (double-click to reset)"
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            setDragging(true);
-          }}
-          onPointerMove={onDrag}
-          onPointerUp={() => {
-            if (dragging) saveWidthPref(chatWidth);
-            setDragging(false);
-          }}
-          onDoubleClick={() => {
-            setChatWidth(40);
-            saveWidthPref(40);
-          }}
-        />
+      {/* Confirm Logout Modal */}
+      {confirmLogout && (
+        <div className="modal-backdrop" onClick={() => setConfirmLogout(false)}>
+          <div className="modal-card compact" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Confirm Logout</h2>
+              <button type="button" className="btn small" onClick={() => setConfirmLogout(false)}>Cancel</button>
+            </div>
+            <p className="page-sub">Are you sure you want to sign out of <strong>@{user.username}</strong>?</p>
+            <div className="confirm-actions">
+              <button type="button" className="btn" onClick={() => setConfirmLogout(false)}>Stay Signed In</button>
+              <button type="button" className="btn primary" onClick={performLogout}>Yes, Logout</button>
+            </div>
+          </div>
+        </div>
+      )}
 
-        <ChatPanel
-          messages={messages}
-          input={input}
-          sending={sending}
-          hasPage={Boolean(page)}
-          onInputChange={setInput}
-          onSend={send}
-          onClearChat={clearChat}
-        />
-      </main>
-
-      <AnalyticsModal
-        open={analyticsOpen}
-        user={user}
-        onUserUpdate={setUser}
-        onClose={() => setAnalyticsOpen(false)}
-      />
+      <SeoInspectorModal open={seoOpen} page={page} onClose={() => setSeoOpen(false)} />
+      <PlanModal plan={planModal} onClose={() => setPlanModal(null)} />
     </div>
   );
 }

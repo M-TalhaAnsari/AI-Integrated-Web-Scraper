@@ -85,7 +85,7 @@ router.post('/login', rateLimit('auth-login', 20, 60), async (req, res) => {
       [email]
     );
     const row = rows[0];
-    if (!row || !(await bcrypt.compare(password, row.password_hash))) {
+    if (!row || !row.password_hash || !(await bcrypt.compare(password, row.password_hash))) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
@@ -104,6 +104,101 @@ router.post('/login', rateLimit('auth-login', 20, 60), async (req, res) => {
   }
 });
 
+router.post('/google', rateLimit('auth-google', 20, 60), async (req, res) => {
+  if (!isDbConfigured()) {
+    return res.status(503).json({ error: 'Database not configured. Add DATABASE_URL to backend/.env.' });
+  }
+
+  const credential = String(req.body?.credential || '').trim();
+  if (!credential) {
+    return res.status(400).json({ error: 'Google credential token is required.' });
+  }
+
+  try {
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: 'Invalid Google token.' });
+    }
+    const payload = await verifyRes.json();
+
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (expectedClientId && payload.aud !== expectedClientId) {
+      return res.status(401).json({ error: 'Google token audience mismatch.' });
+    }
+    if (payload.email_verified !== 'true' || !payload.email || !payload.sub) {
+      return res.status(401).json({ error: 'Google account email is not verified.' });
+    }
+
+    const email = payload.email.toLowerCase();
+    const googleId = payload.sub;
+    const avatarUrl = payload.picture || null;
+
+    const existing = await query(
+      `SELECT id, username, email, role, preferences, created_at, google_id
+       FROM users WHERE google_id = $1 OR email = $2 LIMIT 1`,
+      [googleId, email]
+    );
+
+    let userRow = existing.rows[0];
+    let action = 'google_login';
+
+    if (userRow) {
+      if (!userRow.google_id) {
+        const updated = await query(
+          `UPDATE users SET google_id = $1, avatar_url = COALESCE(avatar_url, $2)
+           WHERE id = $3
+           RETURNING id, username, email, role, preferences, created_at`,
+          [googleId, avatarUrl, userRow.id]
+        );
+        userRow = updated.rows[0];
+      }
+    } else {
+      action = 'google_register';
+      const baseName = (payload.name || email.split('@')[0] || 'user')
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '_')
+        .slice(0, 28);
+      const candidate = baseName.length >= 3 ? baseName : `user_${baseName}`;
+      const suffix = Math.floor(1000 + Math.random() * 9000);
+
+      try {
+        const ins = await query(
+          `INSERT INTO users (username, email, google_id, avatar_url)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, username, email, role, preferences, created_at`,
+          [candidate, email, googleId, avatarUrl]
+        );
+        userRow = ins.rows[0];
+      } catch (insErr) {
+        if (insErr.code !== '23505') throw insErr;
+        const insRetry = await query(
+          `INSERT INTO users (username, email, google_id, avatar_url)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, username, email, role, preferences, created_at`,
+          [`${candidate.slice(0, 32)}_${suffix}`, email, googleId, avatarUrl]
+        );
+        userRow = insRetry.rows[0];
+      }
+    }
+
+    const user = sanitizeUser(userRow);
+    const token = signAccessToken(user);
+
+    await query(
+      `INSERT INTO audit_logs (user_id, action, status_code) VALUES ($1, $2, 200)`,
+      [user.id, action]
+    ).catch(() => {});
+
+    return res.json({ token, user });
+  } catch (err) {
+    console.error('[Google auth error]', err.message);
+    return res.status(500).json({ error: 'Google sign-in failed.' });
+  }
+});
+
 router.post('/logout', requireAuth, async (req, res) => {
   const ttl = (req.user.exp || 0) - Math.floor(Date.now() / 1000);
   if (ttl > 0) {
@@ -114,18 +209,30 @@ router.post('/logout', requireAuth, async (req, res) => {
 
 router.get('/me', requireAuth, async (req, res) => {
   try {
-    const { rows } = await query(
-      `SELECT u.id, u.username, u.email, u.role, u.preferences, u.created_at,
-              s.active_sessions, s.linked_pages, s.total_messages, s.cache_hits, s.live_scrapes
-       FROM users u
-       LEFT JOIN user_dashboard_stats s ON s.user_id = u.id
-       WHERE u.id = $1`,
-      [req.user.id]
-    );
+    const [{ rows }, limitRes] = await Promise.all([
+      query(
+        `SELECT u.id, u.username, u.email, u.role, u.preferences, u.created_at,
+                s.active_sessions, s.linked_pages, s.total_messages, s.cache_hits, s.live_scrapes
+         FROM users u
+         LEFT JOIN user_dashboard_stats s ON s.user_id = u.id
+         WHERE u.id = $1`,
+        [req.user.id]
+      ),
+      query(
+        `SELECT COUNT(*)::int AS used_today
+         FROM audit_logs
+         WHERE user_id = $1
+           AND action IN ('scrape_live', 'cache_hit')
+           AND created_at >= CURRENT_DATE`,
+        [req.user.id]
+      ),
+    ]);
     if (!rows[0]) {
       return res.status(404).json({ error: 'User not found.' });
     }
     const r = rows[0];
+    const dailyMax = 15;
+    const usedToday = Number(limitRes.rows[0]?.used_today || 0);
     return res.json({
       user: sanitizeUser(r),
       stats: {
@@ -134,6 +241,12 @@ router.get('/me', requireAuth, async (req, res) => {
         totalMessages: Number(r.total_messages || 0),
         cacheHits: Number(r.cache_hits || 0),
         liveScrapes: Number(r.live_scrapes || 0),
+      },
+      limits: {
+        plan: 'Free',
+        dailyMax,
+        usedToday,
+        remaining: Math.max(0, dailyMax - usedToday),
       },
     });
   } catch (err) {
@@ -215,8 +328,12 @@ router.patch('/profile', requireAuth, async (req, res) => {
 router.patch('/password', requireAuth, async (req, res) => {
   const currentPassword = String(req.body?.currentPassword || '');
   const newPassword = String(req.body?.newPassword || '');
+  const confirmPassword = req.body?.confirmPassword;
   if (!currentPassword || newPassword.length < 6) {
     return res.status(400).json({ error: 'Current password and new password (min 6 chars) are required.' });
+  }
+  if (confirmPassword !== undefined && confirmPassword !== newPassword) {
+    return res.status(400).json({ error: 'New password and confirmation do not match.' });
   }
 
   try {

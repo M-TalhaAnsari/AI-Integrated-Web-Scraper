@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { query } from '../config/db.js';
+import { cacheDel } from '../config/redis.js';
 import { requireAuth, rateLimit } from '../middleware/auth.middleware.js';
 import { ask } from '../services/rag.service.js';
 import { isValidUuid } from '../utils/validators.js';
@@ -63,6 +64,7 @@ router.post('/', requireAuth, rateLimit('chat', 60, 60), async (req, res) => {
       [req.user.id, result.latencyMs, JSON.stringify({ modelUsed: result.modelUsed, usedSources: result.usedSources })]
     ).catch(() => {});
 
+    await cacheDel(`session:v1:${req.user.id}:${activeSessionId}`);
     return res.json({ ...result, sessionId: activeSessionId });
   } catch (error) {
     console.error('[Chat error]', error.message);

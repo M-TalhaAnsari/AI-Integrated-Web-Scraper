@@ -16,6 +16,7 @@ function readStoredList(key) {
 
 export function AppProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [limits, setLimits] = useState({ plan: 'Free', dailyMax: 15, usedToday: 0, remaining: 15 });
   const [authChecking, setAuthChecking] = useState(true);
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || 'light');
   const [urlHistory, setUrlHistory] = useState(() => readStoredList(URL_HISTORY_KEY));
@@ -30,6 +31,15 @@ export function AppProvider({ children }) {
     setUser(null);
   }, []);
 
+  const refreshProfile = useCallback(async () => {
+    const res = await api.get('/auth/me');
+    setUser(res.data.user);
+    if (res.data.limits) setLimits(res.data.limits);
+    const prefTheme = res.data.user?.preferences?.theme;
+    if (prefTheme === 'dark' || prefTheme === 'light') setTheme(prefTheme);
+    return res.data;
+  }, []);
+
   useEffect(() => {
     setUnauthorizedHandler(clearAuth);
     const token = localStorage.getItem(TOKEN_KEY);
@@ -37,16 +47,10 @@ export function AppProvider({ children }) {
       setAuthChecking(false);
       return;
     }
-    api
-      .get('/auth/me')
-      .then((res) => {
-        setUser(res.data.user);
-        const prefTheme = res.data.user?.preferences?.theme;
-        if (prefTheme === 'dark' || prefTheme === 'light') setTheme(prefTheme);
-      })
+    refreshProfile()
       .catch(() => clearAuth())
       .finally(() => setAuthChecking(false));
-  }, [clearAuth]);
+  }, [clearAuth, refreshProfile]);
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -74,6 +78,8 @@ export function AppProvider({ children }) {
       value={{
         user,
         setUser,
+        limits,
+        refreshProfile,
         authChecking,
         theme,
         toggleTheme,

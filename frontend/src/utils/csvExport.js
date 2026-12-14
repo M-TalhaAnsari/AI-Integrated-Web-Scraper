@@ -27,3 +27,40 @@ export function exportPageCsv(page) {
   const slug = (page.title || 'scraped-page').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   downloadCsv(`${slug || 'scraped-page'}.csv`, ['Type', 'Label/Tag', 'Content/URL'], rows);
 }
+
+export function exportPageJson(page) {
+  const slug = (page.title || 'scraped-page').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  const blob = new Blob([JSON.stringify(page, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug || 'scraped-page'}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function exportPageMarkdown(page) {
+  const lines = [`# ${page.title || 'Scraped Page'}`, `Source: ${page.url}`, ''];
+  if (page.metaDescription) lines.push(`> ${page.metaDescription}`, '');
+  if (page.headings?.length) {
+    lines.push('## Headings', ...page.headings.map((h) => `- **${h.tag}**: ${h.text}`), '');
+  }
+  if (page.paragraphs?.length) {
+    lines.push('## Content', ...page.paragraphs.map((p) => `${p}\n`), '');
+  }
+  if (page.links?.length) {
+    lines.push('## Links', ...page.links.map((l) => `- [${l.text}](${l.href})`), '');
+  }
+  const slug = (page.title || 'scraped-page').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug || 'scraped-page'}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

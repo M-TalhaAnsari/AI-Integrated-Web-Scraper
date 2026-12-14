@@ -1,14 +1,29 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import TableChartViewer from './TableChartViewer.jsx';
-import { exportPageCsv } from '../../utils/csvExport.js';
+import { exportPageCsv, exportPageJson, exportPageMarkdown } from '../../utils/csvExport.js';
+import { downloadSingleMedia, downloadMediaZip } from '../../utils/zipDownload.js';
 
 const CACHE_LABELS = {
-  redis: '⚡ Redis Cache',
-  postgres: '🗄️ Neon DB Cache',
+  redis: '⚡ Instant Cache',
+  postgres: '✓ Saved Snapshot',
   live: '🌐 Live Scrape',
 };
 
 const PAGE_SIZE = 6;
+
+function HighlightText({ text, query }) {
+  const q = query.trim();
+  if (!q) return <>{text}</>;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = String(text || '').split(new RegExp(`(${escaped})`, 'gi'));
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.toLowerCase() === q.toLowerCase() ? <mark key={i}>{part}</mark> : <span key={i}>{part}</span>
+      )}
+    </>
+  );
+}
 
 function Paginator({ page, totalPages, onChange }) {
   if (totalPages <= 1) return null;
@@ -31,15 +46,33 @@ export default function ScrapedDataPanel({
   sources,
   scraping,
   loadingLink,
+  initialFilter = '',
   onForceRefresh,
   onAppendLink,
 }) {
   const [dataTab, setDataTab] = useState('overview');
-  const [filterText, setFilterText] = useState('');
+  const [filterText, setFilterText] = useState(initialFilter);
   const [tagFilter, setTagFilter] = useState('ALL');
-  const [sortOrder, setSortOrder] = useState('default'); // 'default' | 'asc' | 'desc'
+  const [sortOrder, setSortOrder] = useState('default');
   const [pPage, setPPage] = useState(1);
   const [lPage, setLPage] = useState(1);
+
+  const [selectedImgs, setSelectedImgs] = useState(() => new Set());
+  const [dlStatus, setDlStatus] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [linkScope, setLinkScope] = useState('all'); // 'all' | 'internal' | 'external'
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setFilterText(initialFilter);
+    setPPage(1);
+    setLPage(1);
+  }, [initialFilter]);
+
+  useEffect(() => {
+    setSelectedImgs(new Set());
+    setDlStatus('');
+  }, [page?.normalizedUrl]);
 
   const headings = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -65,23 +98,39 @@ export default function ScrapedDataPanel({
 
   const links = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    let list = (page?.links || []).filter(
-      (l) => !q || l.text.toLowerCase().includes(q) || l.href.toLowerCase().includes(q)
-    );
+    let origin = '';
+    try {
+      if (page?.url) origin = new URL(page.url).origin;
+    } catch {
+      origin = '';
+    }
+    let list = (page?.links || []).filter((l) => {
+      if (q && !l.text.toLowerCase().includes(q) && !l.href.toLowerCase().includes(q)) return false;
+      if (linkScope !== 'all' && origin) {
+        try {
+          const same = new URL(l.href).origin === origin;
+          if (linkScope === 'internal' && !same) return false;
+          if (linkScope === 'external' && same) return false;
+        } catch {
+          if (linkScope === 'internal') return false;
+        }
+      }
+      return true;
+    });
     if (sortOrder !== 'default') {
       list = [...list].sort((a, b) =>
         sortOrder === 'asc' ? a.text.localeCompare(b.text) : b.text.localeCompare(a.text)
       );
     }
     return list;
-  }, [page, filterText, sortOrder]);
+  }, [page, filterText, sortOrder, linkScope]);
 
   if (scraping && !page) {
     return (
       <section className="panel data-panel">
         <div className="empty">
           <div className="spinner" />
-          <p>Scraping & indexing into Neon…</p>
+          <p>Extracting page structure, media, and insights…</p>
         </div>
       </section>
     );
@@ -93,7 +142,7 @@ export default function ScrapedDataPanel({
         <div className="empty">
           <div className="empty-icon">🔍</div>
           <p>No website scraped yet</p>
-          <small>Enter a URL above or pick a session from History</small>
+          <small>Enter a URL above or open a saved session from History &amp; Analytics</small>
         </div>
       </section>
     );
@@ -107,13 +156,51 @@ export default function ScrapedDataPanel({
     ['Headings', page.stats?.headingCount ?? 0],
     ['Images', images.length],
     ['Tables', tables.length],
-    ['RAG chunks', totalChunks],
+    ['Indexed Sections', totalChunks],
   ];
+
+  const copyAllText = async () => {
+    const text = [page.title, page.url, ...(page.paragraphs || [])].join('\n\n');
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
 
   const pTotalPages = Math.max(1, Math.ceil(paragraphs.length / PAGE_SIZE));
   const lTotalPages = Math.max(1, Math.ceil(links.length / PAGE_SIZE));
   const safePPage = Math.min(pPage, pTotalPages);
   const safeLPage = Math.min(lPage, lTotalPages);
+
+  const toggleImg = (idx) => {
+    setSelectedImgs((prev) => {
+      const next = new Set(prev);
+      next.has(idx) ? next.delete(idx) : next.add(idx);
+      return next;
+    });
+  };
+
+  const handleBulkDownload = async (items) => {
+    if (!items.length || downloading) return;
+    setDownloading(true);
+    setDlStatus('Preparing ZIP…');
+    try {
+      const { downloaded, failed } = await downloadMediaZip(items, (p) => setDlStatus(`Downloading ${p}…`));
+      setDlStatus(failed ? `Downloaded ${downloaded} (${failed} unavailable)` : `Downloaded ${downloaded} files as ZIP`);
+    } catch (err) {
+      setDlStatus(err.message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleSingleDownload = async (img, idx) => {
+    setDlStatus('');
+    try {
+      await downloadSingleMedia(img, idx);
+    } catch (err) {
+      setDlStatus(`Download failed: ${err.message}`);
+    }
+  };
 
   return (
     <section className="panel data-panel">
@@ -122,8 +209,17 @@ export default function ScrapedDataPanel({
           <h2>{page.title}</h2>
           <div className="cache-controls">
             {cacheSource && <span className={`cache-badge ${cacheSource}`}>{CACHE_LABELS[cacheSource]}</span>}
-            <button className="btn small" onClick={() => exportPageCsv(page)} title="Download extracted data as CSV">
-              ⬇ Export CSV
+            <button className="btn small" onClick={copyAllText} title="Copy extracted text">
+              {copied ? '✓ Copied' : '📋 Copy Text'}
+            </button>
+            <button className="btn small" onClick={() => exportPageCsv(page)} title="Export structured data as CSV">
+              ⬇ CSV
+            </button>
+            <button className="btn small" onClick={() => exportPageJson(page)} title="Export structured data as JSON">
+              ⬇ JSON
+            </button>
+            <button className="btn small" onClick={() => exportPageMarkdown(page)} title="Export as Markdown">
+              ⬇ MD
             </button>
             <button
               className="btn small"
@@ -145,10 +241,10 @@ export default function ScrapedDataPanel({
             Overview
           </button>
           <button className={`data-tab ${dataTab === 'media' ? 'active' : ''}`} onClick={() => setDataTab('media')}>
-            Media & SVGs ({images.length})
+            Media &amp; SVGs ({images.length})
           </button>
           <button className={`data-tab ${dataTab === 'tables' ? 'active' : ''}`} onClick={() => setDataTab('tables')}>
-            Tables & Graphs ({tables.length})
+            Tables &amp; Graphs ({tables.length})
           </button>
         </div>
 
@@ -163,7 +259,6 @@ export default function ScrapedDataPanel({
               ))}
             </div>
 
-            {/* Dynamic Filter & Sort Controls */}
             <div className="filter-bar">
               <input
                 type="search"
@@ -173,7 +268,7 @@ export default function ScrapedDataPanel({
                   setPPage(1);
                   setLPage(1);
                 }}
-                placeholder="Filter headings, paragraphs & links…"
+                placeholder="Filter & highlight in scraped content (case-insensitive)…"
               />
               <select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} title="Filter heading tag">
                 <option value="ALL">All Tags</option>
@@ -186,6 +281,11 @@ export default function ScrapedDataPanel({
                 <option value="asc">Sort A → Z</option>
                 <option value="desc">Sort Z → A</option>
               </select>
+              <select value={linkScope} onChange={(e) => { setLinkScope(e.target.value); setLPage(1); }} title="Filter link scope">
+                <option value="all">All Links</option>
+                <option value="internal">Internal Links</option>
+                <option value="external">External Links</option>
+              </select>
             </div>
 
             <h3>Headings ({headings.length})</h3>
@@ -194,7 +294,7 @@ export default function ScrapedDataPanel({
             ) : (
               headings.map((h, i) => (
                 <div className="heading-row" key={i}>
-                  <span className="tag">{h.tag}</span> {h.text}
+                  <span className="tag">{h.tag}</span> <HighlightText text={h.text} query={filterText} />
                 </div>
               ))
             )}
@@ -206,7 +306,7 @@ export default function ScrapedDataPanel({
               <>
                 {paragraphs.slice((safePPage - 1) * PAGE_SIZE, safePPage * PAGE_SIZE).map((p, i) => (
                   <p className="paragraph" key={i}>
-                    {p}
+                    <HighlightText text={p} query={filterText} />
                   </p>
                 ))}
                 <Paginator page={safePPage} totalPages={pTotalPages} onChange={setPPage} />
@@ -223,7 +323,7 @@ export default function ScrapedDataPanel({
                   return (
                     <div className="link-row" key={link.href}>
                       <a href={link.href} target="_blank" rel="noreferrer" title={link.href}>
-                        {link.text}
+                        <HighlightText text={link.text} query={filterText} />
                       </a>
                       <button
                         className="btn small"
@@ -245,32 +345,80 @@ export default function ScrapedDataPanel({
           images.length === 0 ? (
             <div className="empty-sub">No images or SVG charts extracted from this page.</div>
           ) : (
-            <div className="media-grid">
-              {images.map((img, i) => (
-                <div className="media-card" key={img.id || i}>
-                  {img.mediaType === 'svg_chart' && img.svgMarkup ? (
-                    <img
-                      className="media-img"
-                      src={`data:image/svg+xml;utf8,${encodeURIComponent(img.svgMarkup)}`}
-                      alt={img.altText}
-                    />
-                  ) : (
-                    <img
-                      className="media-img"
-                      src={img.imageUrl}
-                      alt={img.altText}
-                      loading="lazy"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                  )}
-                  <div className="media-meta">
-                    {img.isHero && <span className="tag">HERO</span>}
-                    {img.mediaType === 'svg_chart' && <span className="tag">SVG CHART</span>}
-                    <span className="media-alt" title={img.altText}>{img.altText}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="media-toolbar">
+                <button
+                  className="btn small"
+                  onClick={() => setSelectedImgs(new Set(images.map((_, i) => i)))}
+                >
+                  Select All
+                </button>
+                <button className="btn small" onClick={() => setSelectedImgs(new Set())}>
+                  Clear
+                </button>
+                <button
+                  className="btn small primary"
+                  disabled={downloading || selectedImgs.size === 0}
+                  onClick={() => handleBulkDownload(images.filter((_, i) => selectedImgs.has(i)))}
+                >
+                  ⬇ Download Selected ({selectedImgs.size})
+                </button>
+                <button
+                  className="btn small"
+                  disabled={downloading}
+                  onClick={() => handleBulkDownload(images)}
+                >
+                  ⬇ Download All ({images.length})
+                </button>
+                {dlStatus && <span className="dl-status">{dlStatus}</span>}
+              </div>
+
+              <div className="media-grid">
+                {images.map((img, i) => {
+                  const checked = selectedImgs.has(i);
+                  return (
+                    <div className={`media-card ${checked ? 'selected' : ''}`} key={img.id || i}>
+                      <div className="media-card-top">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleImg(i)}
+                          aria-label={`Select ${img.altText}`}
+                        />
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => handleSingleDownload(img, i)}
+                          title="Download image"
+                        >
+                          ⬇
+                        </button>
+                      </div>
+                      {img.mediaType === 'svg_chart' && img.svgMarkup ? (
+                        <img
+                          className="media-img"
+                          src={`data:image/svg+xml;utf8,${encodeURIComponent(img.svgMarkup)}`}
+                          alt={img.altText}
+                        />
+                      ) : (
+                        <img
+                          className="media-img"
+                          src={img.imageUrl}
+                          alt={img.altText}
+                          loading="lazy"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      )}
+                      <div className="media-meta">
+                        {img.isHero && <span className="tag">HERO</span>}
+                        {img.mediaType === 'svg_chart' && <span className="tag">SVG CHART</span>}
+                        <span className="media-alt" title={img.altText}>{img.altText}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )
         )}
 
