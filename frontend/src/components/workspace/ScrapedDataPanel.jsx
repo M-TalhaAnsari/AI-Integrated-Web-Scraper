@@ -51,6 +51,7 @@ export default function ScrapedDataPanel({
   onAppendLink,
 }) {
   const [dataTab, setDataTab] = useState('overview');
+  const [sectionView, setSectionView] = useState('all'); // 'all' | 'headings' | 'paragraphs' | 'links'
   const [filterText, setFilterText] = useState(initialFilter);
   const [tagFilter, setTagFilter] = useState('ALL');
   const [sortOrder, setSortOrder] = useState('default');
@@ -60,7 +61,7 @@ export default function ScrapedDataPanel({
   const [selectedImgs, setSelectedImgs] = useState(() => new Set());
   const [dlStatus, setDlStatus] = useState('');
   const [downloading, setDownloading] = useState(false);
-  const [linkScope, setLinkScope] = useState('all'); // 'all' | 'internal' | 'external'
+  const [linkScope, setLinkScope] = useState('all');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -259,6 +260,24 @@ export default function ScrapedDataPanel({
               ))}
             </div>
 
+            <div className="section-pills">
+              {[
+                ['all', 'All Sections'],
+                ['headings', `Headings (${headings.length})`],
+                ['paragraphs', `Paragraphs (${paragraphs.length})`],
+                ['links', `Links (${links.length})`],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`col-pill ${sectionView === key ? 'active' : ''}`}
+                  onClick={() => setSectionView(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div className="filter-bar">
               <input
                 type="search"
@@ -288,54 +307,66 @@ export default function ScrapedDataPanel({
               </select>
             </div>
 
-            <h3>Headings ({headings.length})</h3>
-            {headings.length === 0 ? (
-              <p className="empty-inline">No matching headings.</p>
-            ) : (
-              headings.map((h, i) => (
-                <div className="heading-row" key={i}>
-                  <span className="tag">{h.tag}</span> <HighlightText text={h.text} query={filterText} />
-                </div>
-              ))
-            )}
-
-            <h3>Paragraphs ({paragraphs.length})</h3>
-            {paragraphs.length === 0 ? (
-              <p className="empty-inline">No matching paragraphs.</p>
-            ) : (
+            {(sectionView === 'all' || sectionView === 'headings') && (
               <>
-                {paragraphs.slice((safePPage - 1) * PAGE_SIZE, safePPage * PAGE_SIZE).map((p, i) => (
-                  <p className="paragraph" key={i}>
-                    <HighlightText text={p} query={filterText} />
-                  </p>
-                ))}
-                <Paginator page={safePPage} totalPages={pTotalPages} onChange={setPPage} />
+                <h3>Headings ({headings.length})</h3>
+                {headings.length === 0 ? (
+                  <p className="empty-inline">No matching headings.</p>
+                ) : (
+                  headings.map((h, i) => (
+                    <div className="heading-row" key={i}>
+                      <span className="tag">{h.tag}</span> <HighlightText text={h.text} query={filterText} />
+                    </div>
+                  ))
+                )}
               </>
             )}
 
-            <h3>Links ({links.length})</h3>
-            {links.length === 0 ? (
-              <p className="empty-inline">No matching links.</p>
-            ) : (
+            {(sectionView === 'all' || sectionView === 'paragraphs') && (
               <>
-                {links.slice((safeLPage - 1) * PAGE_SIZE, safeLPage * PAGE_SIZE).map((link) => {
-                  const added = sources.some((s) => s.url === link.href);
-                  return (
-                    <div className="link-row" key={link.href}>
-                      <a href={link.href} target="_blank" rel="noreferrer" title={link.href}>
-                        <HighlightText text={link.text} query={filterText} />
-                      </a>
-                      <button
-                        className="btn small"
-                        disabled={added || loadingLink !== null}
-                        onClick={() => onAppendLink(link.href)}
-                      >
-                        {added ? '✓ Added' : loadingLink === link.href ? 'Adding…' : '+ Add to chat'}
-                      </button>
-                    </div>
-                  );
-                })}
-                <Paginator page={safeLPage} totalPages={lTotalPages} onChange={setLPage} />
+                <h3>Paragraphs ({paragraphs.length})</h3>
+                {paragraphs.length === 0 ? (
+                  <p className="empty-inline">No matching paragraphs.</p>
+                ) : (
+                  <>
+                    {paragraphs.slice((safePPage - 1) * PAGE_SIZE, safePPage * PAGE_SIZE).map((p, i) => (
+                      <p className="paragraph" key={i}>
+                        <HighlightText text={p} query={filterText} />
+                      </p>
+                    ))}
+                    <Paginator page={safePPage} totalPages={pTotalPages} onChange={setPPage} />
+                  </>
+                )}
+              </>
+            )}
+
+            {(sectionView === 'all' || sectionView === 'links') && (
+              <>
+                <h3>Links ({links.length})</h3>
+                {links.length === 0 ? (
+                  <p className="empty-inline">No matching links.</p>
+                ) : (
+                  <>
+                    {links.slice((safeLPage - 1) * PAGE_SIZE, safeLPage * PAGE_SIZE).map((link) => {
+                      const added = sources.some((s) => s.url === link.href);
+                      return (
+                        <div className="link-row" key={link.href}>
+                          <a href={link.href} target="_blank" rel="noreferrer" title={link.href}>
+                            <HighlightText text={link.text} query={filterText} />
+                          </a>
+                          <button
+                            className="btn small"
+                            disabled={added || loadingLink !== null}
+                            onClick={() => onAppendLink(link.href)}
+                          >
+                            {added ? '✓ Added' : loadingLink === link.href ? 'Adding…' : '+ Add to chat'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    <Paginator page={safeLPage} totalPages={lTotalPages} onChange={setLPage} />
+                  </>
+                )}
               </>
             )}
           </>

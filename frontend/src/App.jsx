@@ -26,6 +26,29 @@ export default function App() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [seoOpen, setSeoOpen] = useState(false);
   const [planModal, setPlanModal] = useState(null);
+  const [toast, setToast] = useState('');
+  const urlInputRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setConfirmLogout(false);
+        setSeoOpen(false);
+        setPlanModal(null);
+      } else if (e.key === '/' && activePage === 'workspace' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        urlInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activePage]);
 
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState(null);
@@ -205,6 +228,7 @@ export default function App() {
       setSources(res.data.sources);
       fetchSessions(historySearch, activeCollectionId);
       refreshProfile().catch(() => {});
+      showToast(mode === 'replace' ? `Loaded: ${res.data.data.title}` : 'Page added to workspace');
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     } finally {
@@ -381,10 +405,11 @@ export default function App() {
             }}
           >
             <input
+              ref={urlInputRef}
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="Enter any website URL to scrape (e.g. https://en.wikipedia.org/wiki/Web_scraping)"
+              placeholder="Enter any website URL to scrape (press / to focus)"
             />
             <button className="btn primary" disabled={scraping}>
               {scraping ? 'Scraping…' : 'Scrape'}
@@ -502,6 +527,7 @@ export default function App() {
 
       <SeoInspectorModal open={seoOpen} page={page} onClose={() => setSeoOpen(false)} />
       <PlanModal plan={planModal} onClose={() => setPlanModal(null)} />
+      {toast && <div className="toast-pill">{toast}</div>}
     </div>
   );
 }
