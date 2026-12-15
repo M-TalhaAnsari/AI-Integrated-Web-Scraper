@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { api, TOKEN_KEY } from '../../services/api.js';
 import { useApp } from '../../context/AppContext.jsx';
 import BrandLogo from '../common/BrandLogo.jsx';
-
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
+import GoogleSignInButton from './GoogleSignInButton.jsx';
 
 export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
   const { theme, toggleTheme } = useApp();
@@ -11,55 +10,49 @@ export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [touched, setTouched] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const googleBtnRef = useRef(null);
 
-  useEffect(() => {
-    if (!GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
-    const initGsi = () => {
-      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: async (response) => {
-          setError('');
-          setLoading(true);
-          try {
-            const res = await api.post('/auth/google', { credential: response.credential });
-            localStorage.setItem(TOKEN_KEY, res.data.token);
-            onAuth(res.data.user);
-          } catch (err) {
-            setError(err.response?.data?.error || 'Google sign-in failed.');
-          } finally {
-            setLoading(false);
-          }
-        },
-      });
-      googleBtnRef.current.innerHTML = '';
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: theme === 'dark' ? 'filled_black' : 'outline',
-        size: 'large',
-        width: '100%',
-        text: 'continue_with',
-      });
-    };
+  const fieldErrors = {
+    username: mode === 'register' && username.trim().length > 0 && username.trim().length < 3
+      ? 'At least 3 characters required'
+      : '',
+    email: email.trim().length > 0 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())
+      ? 'Enter a valid email address'
+      : '',
+    password: password.length > 0 && password.length < 6
+      ? 'Minimum 6 characters required'
+      : '',
+  };
 
-    if (window.google?.accounts?.id) {
-      initGsi();
-    } else {
-      const timer = setInterval(() => {
-        if (window.google?.accounts?.id) {
-          clearInterval(timer);
-          initGsi();
-        }
-      }, 200);
-      return () => clearInterval(timer);
+  const handleGoogleStart = useCallback(() => {
+    setError('');
+    setLoading(true);
+  }, []);
+
+  const handleGoogleSuccess = useCallback(async (credential) => {
+    try {
+      const res = await api.post('/auth/google', { credential });
+      localStorage.setItem(TOKEN_KEY, res.data.token);
+      onAuth(res.data.user);
+    } catch (err) {
+      throw new Error(err.response?.data?.error || 'Google sign-in failed.');
+    } finally {
+      setLoading(false);
     }
-  }, [theme, onAuth]);
+  }, [onAuth]);
+
+  const handleGoogleError = useCallback((msg) => {
+    setLoading(false);
+    setError(msg);
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    setTouched({ username: true, email: true, password: true });
 
     if (mode === 'register' && username.trim().length < 3) {
       return setError('Username must be at least 3 characters.');
@@ -74,7 +67,7 @@ export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
     setLoading(true);
     try {
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
-      const payload = mode === 'login' ? { email, password } : { username, email, password };
+      const payload = mode === 'login' ? { email: email.trim(), password } : { username: username.trim(), email: email.trim(), password };
       const res = await api.post(endpoint, payload);
       localStorage.setItem(TOKEN_KEY, res.data.token);
       onAuth(res.data.user);
@@ -91,7 +84,7 @@ export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
         <div className="auth-top-row">
           <BrandLogo size={30} />
           <div className="auth-top-btns">
-            <button type="button" className="btn small" onClick={toggleTheme}>
+            <button type="button" className="btn small" onClick={toggleTheme} title="Toggle dark/light mode">
               {theme === 'dark' ? '☀️' : '🌙'}
             </button>
             {onBack && (
@@ -115,14 +108,14 @@ export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
           <button
             type="button"
             className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
-            onClick={() => { setMode('login'); setError(''); }}
+            onClick={() => { setMode('login'); setError(''); setTouched({}); }}
           >
             Login
           </button>
           <button
             type="button"
             className={`auth-tab ${mode === 'register' ? 'active' : ''}`}
-            onClick={() => { setMode('register'); setError(''); }}
+            onClick={() => { setMode('register'); setError(''); setTouched({}); }}
           >
             Register
           </button>
@@ -136,54 +129,70 @@ export default function AuthForm({ initialMode = 'login', onAuth, onBack }) {
               <span>Username</span>
               <input
                 type="text"
+                className={touched.username && fieldErrors.username ? 'input-invalid' : ''}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
+                onBlur={() => setTouched((t) => ({ ...t, username: true }))}
                 placeholder="e.g. alex_dev"
               />
+              {touched.username && fieldErrors.username && (
+                <small className="field-err">{fieldErrors.username}</small>
+              )}
             </label>
           )}
           <label className="field-label">
             <span>Email Address</span>
             <input
               type="email"
+              className={touched.email && fieldErrors.email ? 'input-invalid' : ''}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={() => setTouched((t) => ({ ...t, email: true }))}
               placeholder="you@example.com"
             />
+            {touched.email && fieldErrors.email && (
+              <small className="field-err">{fieldErrors.email}</small>
+            )}
           </label>
           <label className="field-label">
             <span>Password</span>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
-            />
+            <div className="password-field-wrap">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className={touched.password && fieldErrors.password ? 'input-invalid' : ''}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+                placeholder="Minimum 6 characters"
+              />
+              <button
+                type="button"
+                className="pw-toggle-btn"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? '🙈' : '👁️'}
+              </button>
+            </div>
+            {touched.password && fieldErrors.password && (
+              <small className="field-err">{fieldErrors.password}</small>
+            )}
           </label>
           <button className="btn primary lg" disabled={loading}>
             {loading ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
 
-        <div className="auth-divider"><span>or</span></div>
+        <div className="auth-divider"><span>or continue with</span></div>
 
-        {GOOGLE_CLIENT_ID ? (
-          <div ref={googleBtnRef} className="google-btn-slot" />
-        ) : (
-          <button
-            type="button"
-            className="btn google-fallback-btn"
-            onClick={() => setError('Set VITE_GOOGLE_CLIENT_ID in frontend/.env and GOOGLE_CLIENT_ID in backend/.env to enable Google Sign-In.')}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.37 24 12 24Z" />
-              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-            </svg>
-            Continue with Google
-          </button>
-        )}
+        <GoogleSignInButton
+          theme={theme}
+          loading={loading}
+          onStart={handleGoogleStart}
+          onSuccess={handleGoogleSuccess}
+          onError={handleGoogleError}
+        />
       </div>
     </div>
   );

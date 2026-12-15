@@ -18,7 +18,18 @@ const WELCOME = {
 };
 
 export default function App() {
-  const { user, setUser, refreshProfile, authChecking, theme, toggleTheme, clearAuth } = useApp();
+  const {
+    user,
+    setUser,
+    refreshProfile,
+    authChecking,
+    theme,
+    toggleTheme,
+    urlHistory,
+    addUrlHistory,
+    clearUrlHistory,
+    clearAuth,
+  } = useApp();
 
   const [authScreen, setAuthScreen] = useState(null);
   const [activePage, setActivePage] = useState('workspace');
@@ -65,11 +76,21 @@ export default function App() {
   const [loadingLink, setLoadingLink] = useState(null);
   const [error, setError] = useState('');
 
-  const [messages, setMessages] = useState([WELCOME]);
+  const [messages, setMessages] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('webscraper_last_chat') || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved : [WELCOME];
+    } catch {
+      return [WELCOME];
+    }
+  });
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
 
-  const [chatWidth, setChatWidth] = useState(40);
+  const [chatWidth, setChatWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('webscraper_chat_width'));
+    return saved >= 20 && saved <= 70 ? saved : 40;
+  });
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const workspace = useRef(null);
@@ -94,6 +115,14 @@ export default function App() {
       // ignore
     }
   }, [activeCollectionId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('webscraper_last_chat', JSON.stringify(messages.slice(-30)));
+    } catch {
+      // ignore quota errors
+    }
+  }, [messages]);
 
   useEffect(() => {
     if (!user) return;
@@ -226,6 +255,7 @@ export default function App() {
         setMessages((m) => [...m, { sender: 'ai', text: res.data.statusMessage }]);
       }
       setSources(res.data.sources);
+      addUrlHistory(targetUrl.trim());
       fetchSessions(historySearch, activeCollectionId);
       refreshProfile().catch(() => {});
       showToast(mode === 'replace' ? `Loaded: ${res.data.data.title}` : 'Page added to workspace');
@@ -269,10 +299,14 @@ export default function App() {
       await api.delete(`/sessions/${sessionId}/messages`).catch(() => {});
     }
     setMessages([WELCOME]);
+    localStorage.removeItem('webscraper_last_chat');
+    showToast('Chat conversation cleared');
   };
 
   const saveWidthPref = (w) => {
-    api.patch('/auth/preferences', { chatWidth: Math.round(w) }).catch(() => {});
+    const rounded = Math.round(w);
+    localStorage.setItem('webscraper_chat_width', String(rounded));
+    api.patch('/auth/preferences', { chatWidth: rounded }).catch(() => {});
   };
 
   const onDrag = (e) => {
@@ -396,36 +430,77 @@ export default function App() {
       {/* Secondary URL Scraping Bar */}
       {activePage === 'workspace' && (
         <div className="scrape-subbar">
-          <form
-            className="url-form"
-            noValidate
-            onSubmit={(e) => {
-              e.preventDefault();
-              scrape(url, 'replace');
-            }}
-          >
-            <input
-              ref={urlInputRef}
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="Enter any website URL to scrape (press / to focus)"
-            />
-            <button className="btn primary" disabled={scraping}>
-              {scraping ? 'Scraping…' : 'Scrape'}
-            </button>
-          </form>
-          {chatCollapsed && (
-            <button
-              type="button"
-              className="btn small primary"
-              onClick={() => {
-                setChatCollapsed(false);
-                setChatWidth(38);
+          <div className="scrape-subbar-row">
+            <form
+              className="url-form"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                scrape(url, 'replace');
               }}
             >
-              💬 Open Chat
-            </button>
+              <input
+                ref={urlInputRef}
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="Enter any website URL to scrape (press / to focus)"
+              />
+              <button className="btn primary" disabled={scraping}>
+                {scraping ? 'Scraping…' : 'Scrape'}
+              </button>
+            </form>
+            {chatCollapsed && (
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={() => {
+                  setChatCollapsed(false);
+                  setChatWidth(38);
+                }}
+              >
+                💬 Open Chat
+              </button>
+            )}
+          </div>
+          {urlHistory.length > 0 && (
+            <div className="recent-urls-bar" aria-label="Recent website searches">
+              <span className="recent-label">Recent:</span>
+              <div className="recent-chips">
+                {urlHistory.map((item) => {
+                  let label = item;
+                  try {
+                    const u = new URL(item);
+                    label = u.hostname.replace(/^www\./, '') + (u.pathname !== '/' ? u.pathname.slice(0, 18) : '');
+                  } catch {
+                    label = item.slice(0, 28);
+                  }
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className="recent-chip"
+                      title={item}
+                      disabled={scraping}
+                      onClick={() => {
+                        setUrl(item);
+                        scrape(item, 'replace');
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="recent-clear-btn"
+                onClick={clearUrlHistory}
+                title="Clear recent website history"
+              >
+                Clear
+              </button>
+            </div>
           )}
         </div>
       )}

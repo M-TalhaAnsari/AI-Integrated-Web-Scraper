@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import TableChartViewer from './TableChartViewer.jsx';
+import Pagination from '../common/Pagination.jsx';
 import { exportPageCsv, exportPageJson, exportPageMarkdown } from '../../utils/csvExport.js';
 import { downloadSingleMedia, downloadMediaZip } from '../../utils/zipDownload.js';
 
@@ -22,21 +23,6 @@ function HighlightText({ text, query }) {
         part.toLowerCase() === q.toLowerCase() ? <mark key={i}>{part}</mark> : <span key={i}>{part}</span>
       )}
     </>
-  );
-}
-
-function Paginator({ page, totalPages, onChange }) {
-  if (totalPages <= 1) return null;
-  return (
-    <div className="paginator">
-      <button className="btn small" disabled={page <= 1} onClick={() => onChange(page - 1)}>
-        ‹ Prev
-      </button>
-      <span>Page {page} of {totalPages}</span>
-      <button className="btn small" disabled={page >= totalPages} onClick={() => onChange(page + 1)}>
-        Next ›
-      </button>
-    </div>
   );
 }
 
@@ -334,7 +320,7 @@ export default function ScrapedDataPanel({
                         <HighlightText text={p} query={filterText} />
                       </p>
                     ))}
-                    <Paginator page={safePPage} totalPages={pTotalPages} onChange={setPPage} />
+                    <Pagination page={safePPage} totalPages={pTotalPages} onChange={setPPage} />
                   </>
                 )}
               </>
@@ -364,7 +350,7 @@ export default function ScrapedDataPanel({
                         </div>
                       );
                     })}
-                    <Paginator page={safeLPage} totalPages={lTotalPages} onChange={setLPage} />
+                    <Pagination page={safeLPage} totalPages={lTotalPages} onChange={setLPage} />
                   </>
                 )}
               </>

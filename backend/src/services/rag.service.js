@@ -27,7 +27,7 @@ const gemini = new ChatGoogleGenerativeAI({
 });
 
 const groq = process.env.GROQ_API_KEY
-  ? new ChatGroq({ apiKey: process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile' })
+  ? new ChatGroq({ apiKey: process.env.GROQ_API_KEY, model: 'openai/gpt-oss-120b' })
   : null;
 
 const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 1000, chunkOverlap: 200 });

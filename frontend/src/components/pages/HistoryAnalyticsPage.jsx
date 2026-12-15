@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../services/api.js';
 import { SimpleSvgChart, parseNum } from '../workspace/TableChartViewer.jsx';
+import Pagination from '../common/Pagination.jsx';
 
 function HighlightSnippet({ text }) {
   const parts = String(text || '').split(/(\[\[.*?\]\])/g);
@@ -48,6 +49,8 @@ export default function HistoryAnalyticsPage({
   const [analytics, setAnalytics] = useState(null);
   const [charts, setCharts] = useState([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const [sessionSort, setSessionSort] = useState('recent');
 
   useEffect(() => {
     if (searchMode !== 'content') return;
@@ -70,17 +73,36 @@ export default function HistoryAnalyticsPage({
     return () => clearTimeout(timer);
   }, [searchMode, search]);
 
-  useEffect(() => {
-    if (tab !== 'analytics') return;
+  const loadAnalytics = useCallback(() => {
     setAnalyticsLoading(true);
+    setAnalyticsError('');
     Promise.all([api.get('/workspace/analytics'), api.get('/workspace/charts')])
       .then(([aRes, cRes]) => {
         setAnalytics(aRes.data);
         setCharts(cRes.data.charts || []);
       })
-      .catch(() => {})
+      .catch((err) => {
+        setAnalyticsError(err.response?.data?.error || 'Failed to load workspace analytics.');
+      })
       .finally(() => setAnalyticsLoading(false));
-  }, [tab]);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'analytics') return;
+    loadAnalytics();
+  }, [tab, loadAnalytics]);
+
+  const sortedSessions = useMemo(() => {
+    const list = [...sessions];
+    if (sessionSort === 'oldest') {
+      list.sort((a, b) => new Date(a.updated_at) - new Date(b.updated_at));
+    } else if (sessionSort === 'title') {
+      list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    } else if (sessionSort === 'pages') {
+      list.sort((a, b) => (b.page_count || 0) - (a.page_count || 0));
+    }
+    return list;
+  }, [sessions, sessionSort]);
 
   const commitRename = (id) => {
     const trimmed = draftTitle.trim();
@@ -101,7 +123,7 @@ export default function HistoryAnalyticsPage({
     setCharts((prev) => prev.filter((c) => c.id !== id));
   };
 
-  const totalPages = Math.max(1, Math.ceil(sessions.length / PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(sortedSessions.length / PER_PAGE));
   const safePage = Math.min(pageNum, totalPages);
 
   const cachePoints = (analytics?.cacheLayers || []).map((c) => ({ label: c.layer, value: c.count }));
@@ -177,6 +199,18 @@ export default function HistoryAnalyticsPage({
                 onChange={(e) => { onSearchChange(e.target.value); setPageNum(1); }}
                 placeholder={searchMode === 'sessions' ? 'Search sessions (case-insensitive)…' : 'Search inside all scraped text…'}
               />
+              {searchMode === 'sessions' && (
+                <select
+                  value={sessionSort}
+                  onChange={(e) => { setSessionSort(e.target.value); setPageNum(1); }}
+                  title="Sort sessions"
+                >
+                  <option value="recent">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="title">Title A → Z</option>
+                  <option value="pages">Most Pages</option>
+                </select>
+              )}
             </div>
           </div>
 
@@ -220,7 +254,7 @@ export default function HistoryAnalyticsPage({
           ) : (
             <>
               <div className="cards-grid">
-                {sessions.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE).map((s) => (
+                {sortedSessions.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE).map((s) => (
                   <div
                     key={s.id}
                     className={`session-card ${s.id === activeSessionId ? 'active' : ''}`}
@@ -305,24 +339,21 @@ export default function HistoryAnalyticsPage({
                 ))}
               </div>
 
-              {totalPages > 1 && (
-                <div className="paginator">
-                  <button className="btn small" disabled={safePage <= 1} onClick={() => setPageNum((p) => p - 1)}>
-                    ‹ Prev
-                  </button>
-                  <span>Page {safePage} of {totalPages}</span>
-                  <button className="btn small" disabled={safePage >= totalPages} onClick={() => setPageNum((p) => p + 1)}>
-                    Next ›
-                  </button>
-                </div>
-              )}
+              <Pagination page={safePage} totalPages={totalPages} onChange={setPageNum} />
             </>
           )}
         </div>
       )}
 
       {tab === 'analytics' && (
-        analyticsLoading || !analytics ? (
+        analyticsError ? (
+          <div className="empty-sub">
+            <div className="error">{analyticsError}</div>
+            <button type="button" className="btn small primary" onClick={loadAnalytics}>
+              ↻ Retry
+            </button>
+          </div>
+        ) : analyticsLoading || !analytics ? (
           <div className="empty-sub"><div className="spinner" /><p>Loading workspace analytics…</p></div>
         ) : (
           <div className="analytics-page-body">
