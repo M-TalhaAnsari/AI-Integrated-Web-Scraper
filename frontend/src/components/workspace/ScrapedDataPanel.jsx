@@ -4,12 +4,6 @@ import Pagination from '../common/Pagination.jsx';
 import { exportPageCsv, exportPageJson, exportPageMarkdown } from '../../utils/csvExport.js';
 import { downloadSingleMedia, downloadMediaZip } from '../../utils/zipDownload.js';
 
-const CACHE_LABELS = {
-  redis: '⚡ Instant Cache',
-  postgres: '✓ Saved Snapshot',
-  live: '🌐 Live Scrape',
-};
-
 const PAGE_SIZE = 6;
 
 function HighlightText({ text, query }) {
@@ -138,12 +132,14 @@ export default function ScrapedDataPanel({
   const totalChunks = sources.reduce((sum, s) => sum + s.chunkCount, 0);
   const images = page.images || [];
   const tables = page.tables || [];
+  const rawParagraphCount = (page.paragraphs || []).length;
+  const rawHeadingCount = (page.headings || []).length;
   const stats = [
-    ['Paragraphs', page.stats?.paragraphCount ?? 0],
-    ['Headings', page.stats?.headingCount ?? 0],
-    ['Images', images.length],
-    ['Tables', tables.length],
-    ['Indexed Sections', totalChunks],
+    ['Paragraphs', rawParagraphCount, page.stats?.paragraphCount],
+    ['Headings', rawHeadingCount, page.stats?.headingCount],
+    ['Images', images.length, page.stats?.imageCount],
+    ['Tables', tables.length, page.stats?.tableCount],
+    ['Content Sections', totalChunks, null],
   ];
 
   const copyAllText = async () => {
@@ -195,7 +191,6 @@ export default function ScrapedDataPanel({
         <div className="page-header-row">
           <h2>{page.title}</h2>
           <div className="cache-controls">
-            {cacheSource && <span className={`cache-badge ${cacheSource}`}>{CACHE_LABELS[cacheSource]}</span>}
             <button className="btn small" onClick={copyAllText} title="Copy extracted text">
               {copied ? '✓ Copied' : '📋 Copy Text'}
             </button>
@@ -212,7 +207,7 @@ export default function ScrapedDataPanel({
               className="btn small"
               disabled={scraping}
               onClick={onForceRefresh}
-              title="Bypass cache and re-scrape live page"
+              title="Re-scrape latest page"
             >
               {scraping ? 'Refreshing…' : '↻ Re-scrape'}
             </button>

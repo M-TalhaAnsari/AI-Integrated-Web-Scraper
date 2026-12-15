@@ -43,7 +43,8 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
     setCharts((prev) => prev.filter((c) => c.id !== id));
   };
 
-  const cachePoints = (data?.cacheLayers || []).map((c) => ({ label: c.layer, value: c.count }));
+  const layerLabel = (layer) => (layer === 'redis' ? 'Instant' : layer === 'postgres' ? 'Saved' : layer === 'live' ? 'Live' : layer);
+  const cachePoints = (data?.cacheLayers || []).map((c) => ({ label: layerLabel(c.layer), value: c.count }));
   const domainPoints = (data?.topDomains || []).map((d) => ({ label: d.domain, value: d.count }));
   const modelPoints = (data?.models || []).map((m) => ({
     label: m.model.replace(/-versatile|-flash/g, ''),
@@ -77,7 +78,7 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
         {loading || !data ? (
           <div className="empty-sub">
             <div className="spinner" />
-            <p>Loading Neon analytics…</p>
+            <p>Loading analytics…</p>
           </div>
         ) : (
           <div className="modal-body">
@@ -85,15 +86,15 @@ export default function AnalyticsModal({ open, user, onUserUpdate, onClose }) {
               <div className="stat"><b>{data.summary.activeSessions}</b><span>Sessions</span></div>
               <div className="stat"><b>{data.summary.linkedPages}</b><span>Pages</span></div>
               <div className="stat"><b>{data.summary.totalMessages}</b><span>Messages</span></div>
-              <div className="stat"><b>{data.summary.cacheHits}</b><span>Cache Hits</span></div>
+              <div className="stat"><b>{data.summary.cacheHits}</b><span>Saved Loads</span></div>
               <div className="stat"><b>{data.summary.liveScrapes}</b><span>Live Scrapes</span></div>
             </div>
 
             <div className="viz-grid">
               <div className="mini-card">
-                <h4>Cache Layer Distribution</h4>
+                <h4>Load Source Distribution</h4>
                 {cachePoints.length ? (
-                  <SimpleSvgChart title="Cache Layers" chartType="pie" points={cachePoints} />
+                  <SimpleSvgChart title="Load Sources" chartType="pie" points={cachePoints} />
                 ) : (
                   <small>No scrapes yet</small>
                 )}

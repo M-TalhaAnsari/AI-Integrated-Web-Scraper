@@ -60,9 +60,9 @@ router.post('/', requireAuth, rateLimit('scrape', 30, 60), async (req, res) => {
       forceReindex: Boolean(forceRefresh),
     });
 
-    const noteVerb = result.cacheSource === 'live'
-      ? (mode === 'replace' ? 'Scraped' : 'Added')
-      : `Loaded from ${result.cacheSource === 'redis' ? 'Redis' : 'Neon DB'} cache`;
+    const noteVerb = mode === 'replace'
+      ? (result.cacheSource === 'live' ? 'Scraped' : 'Loaded')
+      : 'Added';
     const statusText = `✅ **${noteVerb}:** ${result.page.title}\n\n${result.page.url}`;
 
     const activeSessionId = await withTransaction(async (client) => {

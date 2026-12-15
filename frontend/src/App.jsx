@@ -94,6 +94,8 @@ export default function App() {
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const workspace = useRef(null);
+  const scrapeAbortRef = useRef(null);
+  const chatAbortRef = useRef(null);
 
   const fetchCollections = useCallback(async () => {
     try {
@@ -233,14 +235,20 @@ export default function App() {
 
     mode === 'replace' ? setScraping(true) : setLoadingLink(targetUrl);
     setError('');
+    const controller = new AbortController();
+    scrapeAbortRef.current = controller;
     try {
       const sid = mode === 'append' ? sessionId : targetSessionId;
-      const res = await api.post('/scrape', {
-        url: targetUrl.trim(),
-        mode,
-        sessionId: sid,
-        forceRefresh,
-      });
+      const res = await api.post(
+        '/scrape',
+        {
+          url: targetUrl.trim(),
+          mode,
+          sessionId: sid,
+          forceRefresh,
+        },
+        { signal: controller.signal }
+      );
       setSessionId(res.data.sessionId);
       if (mode === 'replace') {
         setPage(res.data.data);
@@ -260,20 +268,36 @@ export default function App() {
       refreshProfile().catch(() => {});
       showToast(mode === 'replace' ? `Loaded: ${res.data.data.title}` : 'Page added to workspace');
     } catch (err) {
-      setError(err.response?.data?.error || err.message);
+      if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+        showToast('Scrape stopped');
+      } else {
+        setError(err.response?.data?.error || err.message);
+      }
     } finally {
+      if (scrapeAbortRef.current === controller) scrapeAbortRef.current = null;
       setScraping(false);
       setLoadingLink(null);
     }
   };
 
-  const send = async (text) => {
-    if (!text.trim() || sending) return;
-    setMessages((m) => [...m, { sender: 'user', text }]);
+  const stopScrape = () => {
+    scrapeAbortRef.current?.abort();
+  };
+
+  const send = async (text, image = null) => {
+    const cleanText = String(text || '').trim();
+    if ((!cleanText && !image) || sending) return;
+    setMessages((m) => [...m, { sender: 'user', text: cleanText || 'Analyze this image', image }]);
     setInput('');
     setSending(true);
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
     try {
-      const res = await api.post('/chat', { message: text, sessionId });
+      const res = await api.post(
+        '/chat',
+        { message: cleanText, sessionId, image },
+        { signal: controller.signal }
+      );
       if (!sessionId && res.data.sessionId) setSessionId(res.data.sessionId);
       setMessages((m) => [
         ...m,
@@ -288,10 +312,19 @@ export default function App() {
       ]);
       fetchSessions(historySearch, activeCollectionId);
     } catch (err) {
-      setMessages((m) => [...m, { sender: 'ai', text: '❌ ' + (err.response?.data?.error || err.message) }]);
+      if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+        setMessages((m) => [...m, { sender: 'ai', text: '⏹ Generation stopped by user.' }]);
+      } else {
+        setMessages((m) => [...m, { sender: 'ai', text: '❌ ' + (err.response?.data?.error || err.message) }]);
+      }
     } finally {
+      if (chatAbortRef.current === controller) chatAbortRef.current = null;
       setSending(false);
     }
+  };
+
+  const stopChat = () => {
+    chatAbortRef.current?.abort();
   };
 
   const clearChat = async () => {
@@ -449,6 +482,16 @@ export default function App() {
               <button className="btn primary" disabled={scraping}>
                 {scraping ? 'Scraping…' : 'Scrape'}
               </button>
+              {scraping && (
+                <button
+                  type="button"
+                  className="btn stop-btn"
+                  onClick={stopScrape}
+                  title="Stop scraping"
+                >
+                  ⏹ Stop
+                </button>
+              )}
             </form>
             {chatCollapsed && (
               <button
@@ -548,6 +591,7 @@ export default function App() {
                 hasPage={Boolean(page)}
                 onInputChange={setInput}
                 onSend={send}
+                onStopChat={stopChat}
                 onClearChat={clearChat}
               />
             </>

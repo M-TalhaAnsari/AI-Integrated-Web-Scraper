@@ -184,7 +184,21 @@ async function retrieveChunks(sessionId, question, limit = 4) {
   return rows;
 }
 
-async function invokeWithPreference(prompt, preferredModel = 'gemini') {
+async function invokeWithPreference(prompt, preferredModel = 'gemini', imageDataUrl = null) {
+  if (imageDataUrl) {
+    const visionPayload = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+        ],
+      },
+    ];
+    const response = await gemini.invoke(visionPayload);
+    return { reply: response.text, modelUsed: 'gemini-3.5-flash (vision)' };
+  }
+
   const primary =
     preferredModel === 'groq' && groq
       ? { model: groq, name: 'llama-3.3-70b-versatile' }
@@ -207,7 +221,7 @@ async function invokeWithPreference(prompt, preferredModel = 'gemini') {
   }
 }
 
-export async function ask(sessionId, question, preferredModel = 'gemini') {
+export async function ask(sessionId, question, preferredModel = 'gemini', imageDataUrl = null) {
   const start = Date.now();
   const docs = sessionId ? await retrieveChunks(sessionId, question, 4) : [];
 
@@ -230,7 +244,7 @@ ${context}
 QUESTION: ${question}`
     : `You are a helpful assistant. Answer clearly and briefly.\n\nQUESTION: ${question}`;
 
-  const { reply, modelUsed } = await invokeWithPreference(prompt, preferredModel);
+  const { reply, modelUsed } = await invokeWithPreference(prompt, preferredModel, imageDataUrl);
   const latencyMs = Date.now() - start;
 
   return {

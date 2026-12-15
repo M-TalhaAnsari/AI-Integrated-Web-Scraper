@@ -126,7 +126,8 @@ export default function HistoryAnalyticsPage({
   const totalPages = Math.max(1, Math.ceil(sortedSessions.length / PER_PAGE));
   const safePage = Math.min(pageNum, totalPages);
 
-  const cachePoints = (analytics?.cacheLayers || []).map((c) => ({ label: c.layer, value: c.count }));
+  const layerLabel = (layer) => (layer === 'redis' ? 'Instant' : layer === 'postgres' ? 'Saved' : layer === 'live' ? 'Live' : layer);
+  const cachePoints = (analytics?.cacheLayers || []).map((c) => ({ label: layerLabel(c.layer), value: c.count }));
   const domainPoints = (analytics?.topDomains || []).map((d) => ({ label: d.domain, value: d.count }));
   const modelPoints = (analytics?.models || []).map((m) => ({
     label: m.model.replace(/-versatile|-flash/g, ''),
@@ -138,7 +139,7 @@ export default function HistoryAnalyticsPage({
       <div className="page-top-bar">
         <div>
           <h2>History &amp; Analytics</h2>
-          <p className="page-sub">Browse saved scrapes, search full-text content, and inspect database metrics.</p>
+          <p className="page-sub">Browse saved scrapes, search full-text content, and inspect your scraping insights.</p>
         </div>
         <div className="segmented-tabs">
           <button className={`seg-tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
@@ -361,14 +362,14 @@ export default function HistoryAnalyticsPage({
               <div className="stat"><b>{analytics.summary.activeSessions}</b><span>Sessions</span></div>
               <div className="stat"><b>{analytics.summary.linkedPages}</b><span>Pages</span></div>
               <div className="stat"><b>{analytics.summary.totalMessages}</b><span>Messages</span></div>
-              <div className="stat"><b>{analytics.summary.cacheHits}</b><span>Cache Hits</span></div>
+              <div className="stat"><b>{analytics.summary.cacheHits}</b><span>Saved Loads</span></div>
               <div className="stat"><b>{analytics.summary.liveScrapes}</b><span>Live Scrapes</span></div>
             </div>
 
             <div className="viz-grid">
               <div className="mini-card">
-                <h4>Cache Layer Distribution</h4>
-                {cachePoints.length ? <SimpleSvgChart title="Cache Layers" chartType="pie" points={cachePoints} /> : <small>No scrapes yet</small>}
+                <h4>Load Source Distribution</h4>
+                {cachePoints.length ? <SimpleSvgChart title="Load Sources" chartType="pie" points={cachePoints} /> : <small>No scrapes yet</small>}
               </div>
               <div className="mini-card">
                 <h4>Top Scraped Domains</h4>

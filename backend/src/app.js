@@ -13,7 +13,7 @@ import { jsonParseErrorHandler, notFoundHandler, globalErrorHandler } from './mi
 const app = express();
 
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '6mb' }));
 app.use(jsonParseErrorHandler);
 
 app.use('/api/health', healthRoutes);

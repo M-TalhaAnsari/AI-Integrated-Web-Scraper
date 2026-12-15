@@ -9,8 +9,16 @@ const router = Router();
 
 router.post('/', requireAuth, rateLimit('chat', 60, 60), async (req, res) => {
   try {
-    const { message, sessionId = null } = req.body;
-    if (!message?.trim()) return res.status(400).json({ error: 'Message cannot be empty' });
+    const { message = '', sessionId = null, image = null } = req.body;
+    const cleanMsg = String(message || '').trim();
+    const validImage = typeof image === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(image)
+      ? image
+      : null;
+
+    if (!cleanMsg && !validImage) {
+      return res.status(400).json({ error: 'Message or image is required' });
+    }
+    const effectiveQuestion = cleanMsg || 'Describe and analyze this image.';
     if (sessionId && !isValidUuid(sessionId)) {
       return res.status(400).json({ error: 'Invalid sessionId' });
     }
@@ -27,7 +35,7 @@ router.post('/', requireAuth, rateLimit('chat', 60, 60), async (req, res) => {
     } else {
       const created = await query(
         `INSERT INTO chat_sessions (user_id, title) VALUES ($1, $2) RETURNING id`,
-        [req.user.id, message.trim().slice(0, 60)]
+        [req.user.id, effectiveQuestion.slice(0, 60)]
       );
       activeSessionId = created.rows[0].id;
     }
@@ -40,10 +48,10 @@ router.post('/', requireAuth, rateLimit('chat', 60, 60), async (req, res) => {
 
     await query(
       `INSERT INTO chat_messages (session_id, sender, content) VALUES ($1, 'user', $2)`,
-      [activeSessionId, message.trim()]
+      [activeSessionId, validImage ? `${effectiveQuestion} [Image attached]` : effectiveQuestion]
     );
 
-    const result = await ask(activeSessionId, message.trim(), preferredModel);
+    const result = await ask(activeSessionId, effectiveQuestion, preferredModel, validImage);
 
     await query(
       `INSERT INTO chat_messages (session_id, sender, content, used_sources, cited_chunk_ids, model_used, latency_ms)
